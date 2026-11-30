@@ -31,7 +31,7 @@ for cmd in rsync zip docker; do
 done
 
 # /tmp avoids macOS Docker Desktop's privacy prompt for /Users/ paths.
-STAGING_ROOT="/tmp/spart-wc-zip-build"
+STAGING_ROOT="${SPART_WC_STAGING_ROOT:-/tmp/spart-wc-zip-build}"
 rm -rf "${STAGING_ROOT}"
 STAGING="${STAGING_ROOT}/spart-woocommerce"
 SDK_MIRROR="${STAGING_ROOT}/sdk-mirror"
