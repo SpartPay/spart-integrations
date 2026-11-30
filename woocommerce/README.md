@@ -96,6 +96,11 @@ If the sibling checkout is missing, `composer install` fails with a misleading
 into the plugin (it does **not** rely on the path repo at runtime). It resolves
 the SDK from the sibling checkout, or from an explicit `SDK_SRC=…/php` override.
 
+Files are staged in `/tmp/spart-wc-zip-build`, which is bind-mounted into a
+Docker container. Set `SPART_WC_STAGING_ROOT` to an absolute path when the
+Docker daemon cannot see your `/tmp`, or to run several builds on one host.
+The folder is deleted and recreated on every run.
+
 ## Diagnosing checkout latency
 
 To capture one checkout trace:
