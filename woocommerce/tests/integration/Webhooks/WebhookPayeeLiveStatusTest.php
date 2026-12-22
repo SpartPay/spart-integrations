@@ -9,6 +9,8 @@
  *    -> released (a previously-authorized hold voided, never captured);
  *  - the admin meta box renders the merchant-friendly collapsed labels
  *    Pending -> Paid -> Canceled accordingly;
+ *  - the gross and fee, which order.created carries without fees, are set from
+ *    the amount in payment.authorized;
  *  - the payee name and email seeded by order.created persist in the stored
  *    snapshot and render in the meta box at every step (the patch-only
  *    authorized/released deliveries never clear them).
@@ -43,16 +45,17 @@ final class WebhookPayeeLiveStatusTest extends WC_Spart_IntegrationTestCase {
 		$this->assert_meta_box_shows( $order, 'Pending' );
 
 		// 2) payment.authorized — patches authorizedAt; status derives to authorized (Paid).
-		$this->deliver_and_assert_ok(
-			'payment.authorized',
-			$order,
-			$this->payment_envelope_payload( $order, self::PART_ID, 200.0 )
-		);
+		$authorized = $this->payment_envelope_payload( $order, self::PART_ID, 200.0 );
+		$authorized['payment']['amountAuthorized']['currency'] = 'EUR';
+		$this->deliver_and_assert_ok( 'payment.authorized', $order, $authorized );
 
 		$snapshot = $this->snapshot( $order );
 		$this->assertSame( 'authorized', $this->part_status( $snapshot ) );
 		$this->assert_payee_shown( $snapshot );
 		$this->assert_meta_box_shows( $order, 'Paid' );
+		$part = json_decode( $snapshot, true )['parts'][0];
+		$this->assertEquals( 200.0, $part['total']['amount'] );
+		$this->assertEquals( array( 'SPART_PAYEE_FEE' => 5.0 ), $part['fees'] );
 
 		// 3) order.payment_part_released — patches releasedAt; the authorized hold
 		//    is voided without capture, so status derives to released (Canceled).
@@ -156,10 +159,10 @@ final class WebhookPayeeLiveStatusTest extends WC_Spart_IntegrationTestCase {
 					'currency' => 'EUR',
 				),
 				'total' => array(
-					'amount'   => 200.0,
+					'amount'   => 195.0,
 					'currency' => 'EUR',
 				),
-				'fees'  => array( 'platform' => 5.0 ),
+				'fees'  => array(),
 			),
 		);
 	}

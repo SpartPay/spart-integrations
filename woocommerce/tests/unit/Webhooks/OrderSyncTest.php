@@ -769,6 +769,125 @@ final class OrderSyncTest extends TestCase {
 		$this->assertSame( '•••', $parts['A']['payeeName'] );
 	}
 
+	/**
+	 * @dataProvider charges_before_authorization
+	 *
+	 * @param array<string, float> $fees
+	 * @param array<string, float> $expected_fees
+	 */
+	public function test_payment_authorized_sets_the_amount_paid_and_the_fee( float $net, float $total, array $fees, float $authorized, array $expected_fees ): void {
+		$stored = $this->stored_part( $net, $total, $fees );
+		$parts  = $this->apply_to_snapshot( $stored, $this->payment_authorized_event( 'A', '2026-06-09T00:20:00Z', amount: $authorized ) );
+
+		$this->assertEquals(
+			array(
+				'amount'   => $authorized,
+				'currency' => 'EUR',
+			),
+			$parts['A']['total']
+		);
+		$this->assertEquals( $expected_fees, $parts['A']['fees'] );
+		$this->assertEquals( $stored['net'], $parts['A']['net'] );
+	}
+
+	/**
+	 * @return array<string, array{0:float, 1:float, 2:array<string, float>, 3:float, 4:array<string, float>}>
+	 */
+	public static function charges_before_authorization(): array {
+		return array(
+			'fee known at creation'     => array( 195.0, 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ), 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) ),
+			'fee not known at creation' => array( 195.0, 195.0, array(), 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) ),
+			'fee with float noise'      => array( 10.1, 10.1, array(), 10.35, array( 'SPART_PAYEE_FEE' => 0.25 ) ),
+			'no fee charged'            => array( 195.0, 195.0, array(), 195.0, array( 'SPART_PAYEE_FEE' => 0.0 ) ),
+			'less than net authorized'  => array( 195.0, 195.0, array(), 194.99, array( 'SPART_PAYEE_FEE' => 0.0 ) ),
+		);
+	}
+
+	public function test_payment_authorized_in_another_currency_keeps_the_stored_amounts(): void {
+		$stored = $this->stored_part( 195.0, 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) );
+		$parts  = $this->apply_to_snapshot( $stored, $this->payment_event( 'A', 210.0, 'USD' ) );
+
+		$this->assertSame( 'authorized', $parts['A']['status'] );
+		$this->assertEquals( $stored['total'], $parts['A']['total'] );
+		$this->assertEquals( $stored['fees'], $parts['A']['fees'] );
+	}
+
+	public function test_late_order_created_keeps_the_amounts_of_a_paid_part(): void {
+		$stored                 = $this->stored_part( 195.0, 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) );
+		$stored['authorizedAt'] = '2026-06-09T00:20:00Z';
+
+		$parts = $this->apply_to_snapshot( $stored, $this->order_event_with_parts( EventType::OrderCreated, 'ORD-LATE', array( $this->payment_part_without_fees( 'A' ) ) ) );
+
+		$this->assertEquals( $stored['total'], $parts['A']['total'] );
+		$this->assertEquals( $stored['fees'], $parts['A']['fees'] );
+	}
+
+	public function test_closing_event_replaces_the_amounts_of_a_paid_part(): void {
+		$stored                 = $this->stored_part( 195.0, 199.0, array( 'SPART_PAYEE_FEE' => 4.0 ) );
+		$stored['authorizedAt'] = '2026-06-09T00:20:00Z';
+
+		$parts = $this->apply_to_snapshot( $stored, $this->order_event_with_parts( EventType::OrderCompleted, 'ORD-DONE', array( $this->payment_part( 'A', 'captured', true ) ) ) );
+
+		$this->assertEquals( 200.0, $parts['A']['total']['amount'] );
+		$this->assertEquals( array( 'platform' => 5.0 ), $parts['A']['fees'] );
+	}
+
+	/**
+	 * @param array<string, float> $fees
+	 * @return array<string, mixed>
+	 */
+	private function stored_part( float $net, float $total, array $fees ): array {
+		return array(
+			'id'           => 'A',
+			'amount'       => 50.0,
+			'amountType'   => 'Percent',
+			'status'       => 'none',
+			'isSparter'    => true,
+			'payeeName'    => 'Beppe Brescia',
+			'payeeEmail'   => 'obiuan+spartwp@gmail.com',
+			'net'          => array(
+				'amount'   => $net,
+				'currency' => 'EUR',
+			),
+			'total'        => array(
+				'amount'   => $total,
+				'currency' => 'EUR',
+			),
+			'fees'         => $fees,
+			'authorizedAt' => null,
+			'capturedAt'   => null,
+			'releasedAt'   => null,
+		);
+	}
+
+	/**
+	 * Apply an event to an order whose snapshot holds one part.
+	 *
+	 * @param array<string, mixed> $part
+	 * @return array<string, array<string, mixed>>
+	 */
+	private function apply_to_snapshot( array $part, Event $event ): array {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- test fixture
+		$prior    = json_encode(
+			array(
+				'v'     => 1,
+				'parts' => array( $part ),
+			)
+		);
+		$captured = null;
+		$order    = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'get_id' )->andReturn( 95 );
+		$order->shouldReceive( 'get_meta' )->with( OrderSync::META_PAYMENT_PARTS, true )->andReturn( $prior );
+		$order->shouldReceive( 'get_meta' )->andReturn( '' );
+		$order->shouldReceive( 'add_order_note', 'payment_complete' );
+		$order->shouldReceive( 'update_meta_data' )->with( OrderSync::META_PAYMENT_PARTS, Mockery::capture( $captured ) );
+		$this->allow_short_id_capture( $order );
+
+		( new OrderSync( $this->null_logger() ) )->apply( $order, $event );
+
+		return $this->decode_parts( $captured );
+	}
+
 	public function test_payment_part_released_patches_snapshot_to_released(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- test fixture
 		$prior    = json_encode(
@@ -1085,6 +1204,23 @@ final class OrderSyncTest extends TestCase {
 		);
 	}
 
+	private function payment_part_without_fees( string $id ): WebhookPaymentPart {
+		$net = new WebhookMoney( currency: 'EUR', amount: 195.00 );
+
+		return new WebhookPaymentPart(
+			id:           $id,
+			amount:       50.00,
+			amountType:   'Percent',
+			status:       'none',
+			isSparter:    true,
+			payee:        new WebhookContact( fullName: 'Beppe Brescia', email: 'obiuan+spartwp@gmail.com' ),
+			payeeCharge:  new WebhookCharge( net: $net, total: $net, fees: array() ),
+			authorizedAt: null,
+			capturedAt:   null,
+			releasedAt:   null,
+		);
+	}
+
 	/**
 	 * Build an order.* event carrying payment parts.
 	 *
@@ -1124,12 +1260,12 @@ final class OrderSyncTest extends TestCase {
 		);
 	}
 
-	private function payment_authorized_event( string $payment_part_id, string $authorized_at, string $payee_name = '•••', string $payee_email = '•••' ): Event {
+	private function payment_authorized_event( string $payment_part_id, string $authorized_at, string $payee_name = '•••', string $payee_email = '•••', float $amount = 100.00 ): Event {
 		$data = new PaymentEnvelopeData(
 			orderShortId:     'ORD-1',
 			sessionId:        'spart-wc-abcd1234-99',
 			paymentPartId:    $payment_part_id,
-			amountAuthorized: new WebhookMoney( currency: 'EUR', amount: 100.00 ),
+			amountAuthorized: new WebhookMoney( currency: 'EUR', amount: $amount ),
 			payee:            new WebhookContact( fullName: $payee_name, email: $payee_email ),
 			authorizedAt:     $authorized_at,
 		);

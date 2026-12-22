@@ -298,7 +298,7 @@ final class OrderPayeesMetaBox {
 	 */
 	private function fee_label( string $name ): string {
 		switch ( $name ) {
-			case 'SPART_PAYEE_FEE':
+			case OrderSync::PAYEE_FEE_KEY:
 				return \esc_html__( 'Spart! Fee', 'spart-woocommerce' );
 			default:
 				return $name;
