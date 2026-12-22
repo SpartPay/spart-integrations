@@ -267,7 +267,7 @@ final class OrderSyncTest extends TestCase {
 		Monkey\Functions\expect( 'wc_update_product_stock' )->never();
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->andReturn( 'pending' === $status );
+		$order->shouldReceive( 'has_status' )->andReturnUsing( static fn( $statuses ): bool => in_array( $status, (array) $statuses, true ) );
 		$order->shouldReceive( 'get_status' )->andReturn( $status );
 		$order->shouldReceive( 'get_payment_method' )->andReturn( $payment_method );
 		$order->shouldReceive( 'get_id' )->andReturn( 42 );
