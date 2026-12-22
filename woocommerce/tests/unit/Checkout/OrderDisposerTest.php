@@ -13,10 +13,13 @@ use Brain\Monkey;
 use Mockery;
 use PHPUnit\Framework\TestCase;
 use Spart\WooCommerce\Checkout\CheckoutResult;
+use Spart\WooCommerce\Checkout\CheckoutSession;
 use Spart\WooCommerce\Checkout\FailureCode;
 use Spart\WooCommerce\Checkout\OrderDisposer;
 use Spart\WooCommerce\Logging\LogEvents;
 use Spart\WooCommerce\Logging\SpartLoggerInterface;
+use Spart\WooCommerce\Tests\Unit\Fixtures\RecordingSpartLogger;
+use Spart\WooCommerce\Webhooks\OrderSync;
 
 final class OrderDisposerTest extends TestCase {
 
@@ -74,7 +77,7 @@ final class OrderDisposerTest extends TestCase {
 		$logger->shouldReceive( 'info' )->times( 3 );
 		$logger->shouldReceive( 'warning' )->once();
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-1' );
@@ -96,7 +99,7 @@ final class OrderDisposerTest extends TestCase {
 		$logger->shouldReceive( 'error' )->once();
 		$logger->shouldReceive( 'warning' )->never();
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::SERVER_ERROR );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-delfail' );
@@ -127,7 +130,7 @@ final class OrderDisposerTest extends TestCase {
 		$logger->shouldReceive( 'warning' )->never();
 		$logger->shouldReceive( 'error' )->never();
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-skip' );
@@ -163,7 +166,7 @@ final class OrderDisposerTest extends TestCase {
 		$logger->shouldReceive( 'warning' )->never();
 		$logger->shouldReceive( 'error' )->never();
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-idem' );
@@ -182,7 +185,7 @@ final class OrderDisposerTest extends TestCase {
 		$logger->shouldReceive( 'info' )->zeroOrMoreTimes();
 		$logger->shouldReceive( 'warning' )->zeroOrMoreTimes();
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-mark' );
@@ -230,7 +233,7 @@ final class OrderDisposerTest extends TestCase {
 				)
 			);
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-events' );
@@ -295,13 +298,13 @@ final class OrderDisposerTest extends TestCase {
 				)
 			);
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::SERVER_ERROR );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-3' );
 
 		$this->assertSame( LogEvents::DISPOSAL_FAILED, $captured['event'] ?? null );
-		$this->assertSame( FailureCode::SERVER_ERROR, $captured['failure_code'] ?? null );
+		$this->assertSame( FailureCode::AUTH_FAILED, $captured['failure_code'] ?? null );
 	}
 
 	public function test_stock_restore_throwable_after_delete_logs_disposal_failed(): void {
@@ -334,7 +337,7 @@ final class OrderDisposerTest extends TestCase {
 				)
 			);
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 
@@ -376,7 +379,7 @@ final class OrderDisposerTest extends TestCase {
 				Mockery::type( 'array' )
 			);
 
-		$result   = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result   = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 		$disposer = $this->disposer( $logger, $api_key );
 
 		$disposer->dispose( $order, $result, 'corr-redact' );
@@ -419,39 +422,102 @@ final class OrderDisposerTest extends TestCase {
 		yield 'malformed'       => array( FailureCode::MALFORMED );
 	}
 
-	/**
-	 * @dataProvider non_shopper_controllable_failure_codes
-	 */
-	public function test_dispose_releases_coupons_for_non_shopper_controllable_failure_codes( string $failure_code ): void {
+	public function test_dispose_releases_coupons_when_the_failure_is_not_shopper_controllable(): void {
 		$order  = $this->order_spy( 56 );
 		$logger = Mockery::mock( SpartLoggerInterface::class );
 		$logger->shouldReceive( 'info' )->zeroOrMoreTimes();
 		$logger->shouldReceive( 'warning' )->zeroOrMoreTimes();
 		$logger->shouldReceive( 'error' )->never();
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', $failure_code );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
-		$disposer = $this->disposer( $logger );
-		$disposer->dispose( $order, $result, 'corr-release' );
+		$this->disposer( $logger )->dispose( $order, $result, 'corr-release' );
 
-		$names = array_column( $this->function_calls, 'name' );
-		$this->assertContains(
-			'wc_release_coupons_for_order',
-			$names,
-			"coupons SHOULD be released for non-shopper-controllable failure_code '{$failure_code}' (legitimate server/network failure)"
-		);
+		$this->assertContains( 'wc_release_coupons_for_order', array_column( $this->function_calls, 'name' ) );
+	}
+
+	/**
+	 * @dataProvider inconclusive_failure_codes
+	 */
+	public function test_dispose_keeps_the_order_when_the_intent_may_exist( string $failure_code ): void {
+		$order  = $this->order_spy( 60 );
+		$logger = new RecordingSpartLogger();
+
+		$this->disposer( $logger )->dispose( $order, CheckoutResult::failure( 'msg.', 'log.', $failure_code ), 'corr-inconclusive' );
+
+		$this->assertSame( array(), $this->function_calls );
+		$skipped = $logger->calls_for_event( LogEvents::DISPOSAL_SKIPPED );
+		$this->assertCount( 1, $skipped );
+		$this->assertSame( 'intent_may_exist', $skipped[0]['context']['reason'] );
+		$this->assertSame( $failure_code, $skipped[0]['context']['failure_code'] );
 	}
 
 	/** @return iterable<string, array{0: string}> */
-	public static function non_shopper_controllable_failure_codes(): iterable {
-		yield 'timeout'      => array( FailureCode::TIMEOUT );
-		yield 'auth_failed'  => array( FailureCode::AUTH_FAILED );
-		yield 'rate_limited' => array( FailureCode::RATE_LIMITED );
-		yield 'server_error' => array( FailureCode::SERVER_ERROR );
-		yield 'transport'    => array( FailureCode::TRANSPORT );
-		yield 'api_error'    => array( FailureCode::API_ERROR );
-		yield 'unknown'      => array( FailureCode::UNKNOWN );
+	public static function inconclusive_failure_codes(): iterable {
+		yield 'timeout'          => array( FailureCode::TIMEOUT );
+		yield 'rate_limited'     => array( FailureCode::RATE_LIMITED );
+		yield 'server_error'     => array( FailureCode::SERVER_ERROR );
+		yield 'transport'        => array( FailureCode::TRANSPORT );
+		yield 'session_conflict' => array( FailureCode::SESSION_CONFLICT );
+		yield 'api_error'        => array( FailureCode::API_ERROR );
+		yield 'unknown'          => array( FailureCode::UNKNOWN );
 	}
+
+	/**
+	 * @dataProvider rejected_failure_codes
+	 */
+	public function test_dispose_keeps_an_order_that_already_has_an_intent( string $failure_code ): void {
+		$order = $this->order_spy( 61 );
+		$order->update_meta_data( CheckoutSession::META_INTENT_SHORT_ID, 'abc' );
+		$this->function_calls = array();
+		$logger               = new RecordingSpartLogger();
+
+		$this->disposer( $logger )->dispose( $order, CheckoutResult::failure( 'msg.', 'log.', $failure_code ), 'corr-has-intent' );
+
+		$this->assertSame( array(), $this->function_calls );
+		$skipped = $logger->calls_for_event( LogEvents::DISPOSAL_SKIPPED );
+		$this->assertCount( 1, $skipped );
+		$this->assertSame( 'has_intent', $skipped[0]['context']['reason'] );
+	}
+
+	public function test_dispose_keeps_an_order_that_got_an_intent_from_a_parallel_request(): void {
+		$order                                 = $this->order_spy( 62 );
+		$order->meta_stored_by_another_request = array( CheckoutSession::META_INTENT_SHORT_ID => 'abc' );
+
+		$this->disposer( new RecordingSpartLogger() )->dispose( $order, CheckoutResult::failure( 'msg.', 'log.', FailureCode::VALIDATION ), 'corr-parallel' );
+
+		$this->assertSame( array(), $this->function_calls );
+	}
+
+	public function test_dispose_keeps_an_order_a_spart_webhook_already_reached(): void {
+		$order = $this->order_spy( 63 );
+		$order->update_meta_data( OrderSync::META_ORDER_SHORT_ID, 'ORD-1' );
+		$this->function_calls = array();
+
+		$this->disposer( new RecordingSpartLogger() )->dispose( $order, CheckoutResult::failure( 'msg.', 'log.', FailureCode::VALIDATION ), 'corr-has-spart-order' );
+
+		$this->assertSame( array(), $this->function_calls );
+	}
+
+	public function test_dispose_keeps_the_order_when_its_meta_cannot_be_reread(): void {
+		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'get_id' )->andReturn( 64 );
+		$order->shouldReceive( 'get_status' )->andReturn( 'pending' );
+		$order->shouldReceive( 'get_meta' )->andReturn( '' );
+		$order->shouldReceive( 'read_meta_data' )->andThrow( new \RuntimeException( 'db gone' ) );
+		$order->shouldReceive( 'delete' )->never();
+		$logger = new RecordingSpartLogger();
+
+		$this->disposer( $logger )->dispose( $order, CheckoutResult::failure( 'msg.', 'log.', FailureCode::VALIDATION ), 'corr-reread' );
+
+		$this->assertCount( 1, $logger->calls_for_event( LogEvents::DISPOSAL_FAILED ) );
+	}
+
+	public static function rejected_failure_codes(): iterable {
+		yield from self::shopper_controllable_failure_codes();
+		yield 'auth_failed' => array( FailureCode::AUTH_FAILED );
+	}
+
 
 	public function test_dispose_logs_coupons_release_skipped_event_with_reason_and_failure_code(): void {
 		$order    = $this->order_spy( 57 );
@@ -507,7 +573,7 @@ final class OrderDisposerTest extends TestCase {
 		$logger->shouldReceive( 'warning' )->zeroOrMoreTimes();
 		$logger->shouldReceive( 'error' )->never();
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-action-1001' );
@@ -521,7 +587,7 @@ final class OrderDisposerTest extends TestCase {
 
 		$this->assertCount( 1, $destroyed, 'spart_wc_order_destroyed must fire exactly once after a successful delete' );
 		$this->assertSame(
-			array( 1001, FailureCode::TIMEOUT, 'corr-action-1001' ),
+			array( 1001, FailureCode::AUTH_FAILED, 'corr-action-1001' ),
 			$destroyed[0]['args'],
 			'destroyed action must receive (order_id, failure_code, correlation_id)'
 		);
@@ -544,7 +610,7 @@ final class OrderDisposerTest extends TestCase {
 		$logger->shouldReceive( 'info' )->once();
 		$logger->shouldReceive( 'error' )->once();
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::SERVER_ERROR );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-action-1002' );
@@ -589,7 +655,7 @@ final class OrderDisposerTest extends TestCase {
 			}
 		);
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-hostile-destroyed' );
@@ -634,7 +700,7 @@ final class OrderDisposerTest extends TestCase {
 			}
 		);
 
-		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 
 		$disposer = $this->disposer( $logger );
 		$disposer->dispose( $order, $result, 'corr-hostile-disposing' );
@@ -677,7 +743,7 @@ final class OrderDisposerTest extends TestCase {
 			}
 		);
 
-		$result   = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result   = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 		$disposer = new OrderDisposer(
 			$logger,
 			static function (): string {
@@ -718,7 +784,7 @@ final class OrderDisposerTest extends TestCase {
 			}
 		);
 
-		$result   = CheckoutResult::failure( 'msg.', 'log.', FailureCode::TIMEOUT );
+		$result   = CheckoutResult::failure( 'msg.', 'log.', FailureCode::AUTH_FAILED );
 		$disposer = new OrderDisposer(
 			$logger,
 			static function (): string {
@@ -739,6 +805,8 @@ final class OrderDisposerTest extends TestCase {
 		$order     = new class( $delete_returns, $calls_ref ) extends \WC_Order {
 			public bool $delete_called = false;
 			public bool $delete_force  = false;
+			/** @var array<string, string> */
+			public array $meta_stored_by_another_request = array();
 			/**
 			 * @param list<array{name:string, args:array<int, mixed>}> $calls_ref
 			 */
@@ -758,6 +826,11 @@ final class OrderDisposerTest extends TestCase {
 					'args' => array( $key, $value ),
 				);
 				parent::update_meta_data( $key, $value );
+			}
+			public function read_meta_data( bool $force_read = false ): void {
+				foreach ( $force_read ? $this->meta_stored_by_another_request : array() as $key => $value ) {
+					parent::update_meta_data( $key, $value );
+				}
 			}
 			public function save(): int {
 				$this->calls_ref[] = array(

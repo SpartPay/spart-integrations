@@ -15,7 +15,7 @@ declare(strict_types=1);
 namespace Spart\WooCommerce\Checkout;
 
 /**
- * Contract for destroying a WC order whose Spart checkout attempt failed.
+ * Contract for cleaning up a WC order whose Spart checkout attempt failed.
  *
  * Implementations MUST treat the call as best-effort and MUST NOT rethrow:
  * any exception is the implementation's responsibility to log/swallow so the
@@ -24,7 +24,7 @@ namespace Spart\WooCommerce\Checkout;
 interface OrderDisposerInterface {
 
 	/**
-	 * Destroy the given pending order. See {@see OrderDisposer::dispose()} for
+	 * Destroy the given pending order if nobody can pay for it. See {@see OrderDisposer::dispose()} for
 	 * the full behavioural contract (idempotency, allowlist, log events).
 	 *
 	 * @param \WC_Order      $order          The WC order to dispose.

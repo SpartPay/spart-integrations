@@ -222,6 +222,7 @@ abstract class WC_Spart_IntegrationTestCase extends TestCase {
 		$order->set_billing_email( 'jane@example.com' );
 		$order->set_billing_first_name( 'Jane' );
 		$order->set_billing_last_name( 'Doe' );
+		$order->set_payment_method( 'spart' );
 
 		$product = new \WC_Product_Simple();
 		$product->set_name( 'T-shirt' );
@@ -230,6 +231,7 @@ abstract class WC_Spart_IntegrationTestCase extends TestCase {
 
 		$order->add_product( $product, 1 );
 		$order->calculate_totals();
+		$order->set_status( 'pending' );
 		$order->save();
 
 		return $order;
@@ -247,6 +249,7 @@ abstract class WC_Spart_IntegrationTestCase extends TestCase {
 		$order->set_billing_email( 'jane@example.com' );
 		$order->set_billing_first_name( 'Jane' );
 		$order->set_billing_last_name( 'Doe' );
+		$order->set_payment_method( 'spart' );
 
 		$product = new \WC_Product_Simple();
 		$product->set_name( 'E-book' );
@@ -283,6 +286,7 @@ abstract class WC_Spart_IntegrationTestCase extends TestCase {
 		$order->set_billing_email( 'jane@example.com' );
 		$order->set_billing_first_name( 'Jane' );
 		$order->set_billing_last_name( 'Doe' );
+		$order->set_payment_method( 'spart' );
 		$order->add_product( $product, 1 );
 		$order->calculate_totals();
 		// Promote to a real status before reducing stock — wc_create_order()

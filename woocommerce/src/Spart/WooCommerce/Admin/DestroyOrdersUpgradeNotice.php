@@ -96,11 +96,11 @@ final class DestroyOrdersUpgradeNotice {
 		<div class="notice notice-info">
 			<p>
 				<strong>
-					<?php \esc_html_e( 'Spart now destroys pending orders when checkout fails.', 'spart-woocommerce' ); ?>
+					<?php \esc_html_e( 'Spart now destroys pending orders when it rejects a checkout.', 'spart-woocommerce' ); ?>
 				</strong>
 			</p>
 			<p>
-				<?php \esc_html_e( 'When a shopper\'s Spart checkout attempt fails (network error, declined authorization, validation error, etc.), the matching pending order is now deleted and any reserved stock and applied coupons are released. Failed attempts will no longer accumulate as orphan pending orders in the orders list.', 'spart-woocommerce' ); ?>
+				<?php \esc_html_e( 'When Spart rejects a shopper\'s checkout attempt (invalid API key, validation error, etc.), the matching pending order is now deleted and its reserved stock is released. Orders that may still be paid, for example after a network error, stay pending.', 'spart-woocommerce' ); ?>
 			</p>
 			<p>
 				<?php \esc_html_e( 'If you previously relied on seeing failed attempts in the orders list, you can still inspect the failure trace under WooCommerce → Status → Logs (look for the spart-* log sources).', 'spart-woocommerce' ); ?>

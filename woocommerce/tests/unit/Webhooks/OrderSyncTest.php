@@ -23,6 +23,7 @@ use Spart\Sdk\Webhooks\Models\WebhookMoney;
 use Spart\Sdk\Webhooks\Models\WebhookPaymentPart;
 use Spart\WooCommerce\Checkout\CheckoutSession;
 use Spart\WooCommerce\Logging\SpartLoggerInterface;
+use Spart\WooCommerce\Tests\Unit\Fixtures\RecordingSpartLogger;
 use Spart\WooCommerce\Webhooks\OrderSync;
 
 /**
@@ -217,6 +218,8 @@ final class OrderSyncTest extends TestCase {
 		Monkey\Actions\expectDone( 'spart_webhook_before_apply' )->once();
 
 		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'cancelled', 'Cancelled in Spart' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array() );
 		$this->allow_short_id_capture( $order );
@@ -230,6 +233,8 @@ final class OrderSyncTest extends TestCase {
 		Monkey\Actions\expectDone( 'spart_webhook_before_apply' )->once();
 
 		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'failed', 'Spart intent expired' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array() );
 		$this->allow_short_id_capture( $order );
@@ -243,7 +248,8 @@ final class OrderSyncTest extends TestCase {
 		Monkey\Actions\expectDone( 'spart_webhook_before_apply' )->once();
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->once()->with( 'pending' )->andReturn( true );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )
 			->once()
 			->with( 'failed', 'Spart checkout expired before the shopper completed it' );
@@ -254,52 +260,51 @@ final class OrderSyncTest extends TestCase {
 		$this->addToAssertionCount( 1 );
 	}
 
-	public function test_intent_expired_ignores_non_pending_order_and_logs_info(): void {
-		Monkey\Actions\expectDone( 'spart_webhook_before_apply' )->once();
+	/**
+	 * @dataProvider closing_events_on_orders_spart_no_longer_owns
+	 */
+	public function test_closing_event_leaves_an_order_spart_no_longer_owns( string $event_type, string $status, string $payment_method, string $log_message ): void {
+		Monkey\Functions\expect( 'wc_update_product_stock' )->never();
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->once()->with( 'pending' )->andReturn( false );
-		$order->shouldReceive( 'get_status' )->andReturn( 'processing' );
-		$order->shouldReceive( 'get_id' )->andReturn( 42 );
-		$order->shouldReceive( 'get_meta' )
-			->with( CheckoutSession::META_CORRELATION_ID )
-			->andReturn( '' );
-		$order->shouldNotReceive( 'update_status' );
-
-		$logger = Mockery::mock( SpartLoggerInterface::class );
-		$logger->shouldReceive( 'info' )
-			->once()
-			->with(
-				'webhook.intent.expired.ignored',
-				array(
-					'wc_order_id' => 42,
-					'event_id'    => 'evt_intent_expired_2',
-					'status'      => 'processing',
-				)
-			);
-
-		$sync = new OrderSync( $logger );
-		$sync->apply( $order, $this->intent_expired_event( 'evt_intent_expired_2' ) );
-		$this->addToAssertionCount( 1 );
-	}
-
-	public function test_intent_expired_replay_on_failed_order_is_a_noop(): void {
-		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )
-			->twice()
-			->with( 'pending' )
-			->andReturn( true, false );
-		$order->shouldReceive( 'update_status' )->once()->with( 'failed', Mockery::type( 'string' ) );
-		$order->shouldReceive( 'get_items' )->once()->andReturn( array() );
-		$order->shouldReceive( 'get_status' )->andReturn( 'failed' );
+		$order->shouldReceive( 'has_status' )->andReturnUsing( static fn( $statuses ): bool => in_array( $status, (array) $statuses, true ) );
+		$order->shouldReceive( 'get_status' )->andReturn( $status );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( $payment_method );
 		$order->shouldReceive( 'get_id' )->andReturn( 42 );
 		$order->shouldReceive( 'get_meta' )->andReturn( '' );
+		$order->shouldReceive( 'update_meta_data' );
+		$order->shouldNotReceive( 'update_status' );
+		$order->shouldNotReceive( 'get_items' );
 
-		$sync  = new OrderSync( $this->null_logger() );
-		$event = $this->intent_expired_event( 'evt_intent_expired_3' );
-		$sync->apply( $order, $event );
-		$sync->apply( $order, $event );
-		$this->addToAssertionCount( 1 );
+		$logger = new RecordingSpartLogger();
+		$event  = 'intent.expired' === $event_type
+			? $this->intent_expired_event( 'evt_ignored' )
+			: $this->order_event( EventType::from( $event_type ), 'ORD-X' );
+		( new OrderSync( $logger ) )->apply( $order, $event );
+
+		$this->assertSame(
+			array(
+				array(
+					'level'   => 'info',
+					'message' => $log_message,
+					'context' => array(
+						'wc_order_id'    => 42,
+						'event_id'       => $event->id,
+						'status'         => $status,
+						'payment_method' => $payment_method,
+					),
+				),
+			),
+			$logger->calls
+		);
+	}
+
+	public static function closing_events_on_orders_spart_no_longer_owns(): iterable {
+		foreach ( array( 'order.canceled', 'order.expired', 'intent.expired' ) as $event_type ) {
+			$log_message = 'webhook.' . $event_type . '.ignored';
+			yield "$event_type, switched to card"   => array( $event_type, 'pending', 'stripe', $log_message );
+			yield "$event_type, completed by Spart" => array( $event_type, 'processing', 'spart', $log_message );
+		}
 	}
 
 	public function test_order_canceled_restores_managed_stock_per_line_item(): void {
@@ -320,6 +325,8 @@ final class OrderSyncTest extends TestCase {
 		$item->shouldReceive( 'save' )->once();
 
 		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'cancelled', 'Cancelled in Spart' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array( $item ) );
 		$this->allow_short_id_capture( $order );
@@ -327,6 +334,58 @@ final class OrderSyncTest extends TestCase {
 		$sync = new OrderSync( $this->null_logger() );
 		$sync->apply( $order, $this->order_event( EventType::OrderCanceled, 'ORD-Z' ) );
 		$this->addToAssertionCount( 1 );
+	}
+
+	public function test_retried_close_restores_the_stock_the_first_attempt_could_not(): void {
+		$status = 'pending';
+		$order  = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'has_status' )->andReturnUsing(
+			static function ( $statuses ) use ( &$status ): bool {
+				return in_array( $status, (array) $statuses, true );
+			}
+		);
+		$order->shouldReceive( 'update_status' )->andReturnUsing(
+			static function ( string $new_status ) use ( &$status ): bool {
+				$status = $new_status;
+				return true;
+			}
+		);
+		$order->shouldReceive( 'get_status' )->andReturn( 'cancelled' );
+		$order->shouldReceive( 'get_id' )->andReturn( 42 );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
+		$this->allow_short_id_capture( $order );
+
+		$product = Mockery::mock( \WC_Product::class );
+		$product->shouldReceive( 'managing_stock' )->andReturn( true );
+		$item = Mockery::mock( \WC_Order_Item_Product::class );
+		$item->shouldReceive( 'get_meta' )->with( '_reduced_stock', true )->andReturn( 3 );
+		$item->shouldReceive( 'get_product' )->andReturn( $product );
+		$item->shouldReceive( 'delete_meta_data' )->once()->with( '_reduced_stock' );
+		$item->shouldReceive( 'save' )->once();
+		$order->shouldReceive( 'get_items' )->andReturn( array( $item ) );
+
+		$attempts = 0;
+		Monkey\Functions\when( 'wc_update_product_stock' )->alias(
+			static function () use ( &$attempts ): void {
+				if ( 1 === ++$attempts ) {
+					throw new \RuntimeException( 'db gone' );
+				}
+			}
+		);
+
+		$sync  = new OrderSync( $this->null_logger() );
+		$event = $this->order_event( EventType::OrderCanceled, 'ORD-Z' );
+		try {
+			$sync->apply( $order, $event );
+			$this->fail( 'The first attempt should fail so Spart retries it.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'db gone', $e->getMessage() );
+		}
+		$this->assertSame( 'cancelled', $status );
+
+		$sync->apply( $order, $event );
+
+		$this->assertSame( 2, $attempts );
 	}
 
 	public function test_order_canceled_skips_stock_restore_when_no_reduced_meta(): void {
@@ -337,6 +396,8 @@ final class OrderSyncTest extends TestCase {
 		$item->shouldReceive( 'get_meta' )->with( '_reduced_stock', true )->andReturn( 0 );
 
 		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'cancelled', 'Cancelled in Spart' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array( $item ) );
 		$this->allow_short_id_capture( $order );
@@ -358,6 +419,8 @@ final class OrderSyncTest extends TestCase {
 		$item->shouldReceive( 'get_product' )->once()->andReturn( $product );
 
 		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'cancelled', 'Cancelled in Spart' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array( $item ) );
 		$this->allow_short_id_capture( $order );
@@ -735,6 +798,120 @@ final class OrderSyncTest extends TestCase {
 		$this->assertSame( '•••', $parts['A']['payeeName'] );
 	}
 
+	/**
+	 * @dataProvider charges_before_authorization
+	 */
+	public function test_payment_authorized_sets_the_amount_paid_and_the_fee( float $net, float $total, array $fees, float $authorized, array $expected_fees ): void {
+		$stored = $this->stored_part( $net, $total, $fees );
+		$parts  = $this->apply_to_snapshot( $stored, $this->payment_authorized_event( 'A', '2026-06-09T00:20:00Z', amount: $authorized ) );
+
+		$this->assertEquals(
+			array(
+				'amount'   => $authorized,
+				'currency' => 'EUR',
+			),
+			$parts['A']['total']
+		);
+		$this->assertEquals( $expected_fees, $parts['A']['fees'] );
+		$this->assertEquals( $stored['net'], $parts['A']['net'] );
+	}
+
+	public static function charges_before_authorization(): array {
+		return array(
+			'fee known at creation'     => array( 195.0, 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ), 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) ),
+			'fee not known at creation' => array( 195.0, 195.0, array(), 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) ),
+			'fee with float noise'      => array( 10.1, 10.1, array(), 10.35, array( 'SPART_PAYEE_FEE' => 0.25 ) ),
+			'no fee charged'            => array( 195.0, 195.0, array(), 195.0, array( 'SPART_PAYEE_FEE' => 0.0 ) ),
+			'three-decimal currency'    => array( 10.001, 10.001, array(), 10.01, array( 'SPART_PAYEE_FEE' => 0.009 ) ),
+		);
+	}
+
+	public function test_payment_authorized_in_another_currency_keeps_the_stored_amounts(): void {
+		$stored = $this->stored_part( 195.0, 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) );
+		$parts  = $this->apply_to_snapshot( $stored, $this->payment_event( 'A', 210.0, 'USD' ) );
+
+		$this->assertSame( 'authorized', $parts['A']['status'] );
+		$this->assertEquals( $stored['total'], $parts['A']['total'] );
+		$this->assertEquals( $stored['fees'], $parts['A']['fees'] );
+	}
+
+	public function test_late_payment_authorized_keeps_the_amounts_of_a_captured_part(): void {
+		$stored               = $this->stored_part( 195.0, 200.0, array( 'platform' => 5.0 ) );
+		$stored['capturedAt'] = '2026-06-09T00:25:00Z';
+
+		$parts = $this->apply_to_snapshot( $stored, $this->payment_authorized_event( 'A', '2026-06-09T00:20:00Z', amount: 199.0 ) );
+
+		$this->assertSame( '2026-06-09T00:20:00Z', $parts['A']['authorizedAt'] );
+		$this->assertEquals( $stored['total'], $parts['A']['total'] );
+		$this->assertEquals( $stored['fees'], $parts['A']['fees'] );
+	}
+
+	public function test_late_order_created_keeps_the_amounts_of_a_paid_part(): void {
+		$stored                 = $this->stored_part( 195.0, 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) );
+		$stored['authorizedAt'] = '2026-06-09T00:20:00Z';
+
+		$parts = $this->apply_to_snapshot( $stored, $this->order_event_with_parts( EventType::OrderCreated, 'ORD-LATE', array( $this->payment_part( 'A', 'none', true, authorized_at: null, captured_at: null, fees: array() ) ) ) );
+
+		$this->assertEquals( $stored['total'], $parts['A']['total'] );
+		$this->assertEquals( $stored['fees'], $parts['A']['fees'] );
+	}
+
+	public function test_closing_event_replaces_the_amounts_of_a_paid_part(): void {
+		$stored                 = $this->stored_part( 195.0, 199.0, array( 'SPART_PAYEE_FEE' => 4.0 ) );
+		$stored['authorizedAt'] = '2026-06-09T00:20:00Z';
+
+		$parts = $this->apply_to_snapshot( $stored, $this->order_event_with_parts( EventType::OrderCompleted, 'ORD-DONE', array( $this->payment_part( 'A', 'captured', true ) ) ) );
+
+		$this->assertEquals( 200.0, $parts['A']['total']['amount'] );
+		$this->assertEquals( array( 'platform' => 5.0 ), $parts['A']['fees'] );
+	}
+
+	private function stored_part( float $net, float $total, array $fees ): array {
+		return array(
+			'id'           => 'A',
+			'amount'       => 50.0,
+			'amountType'   => 'Percent',
+			'status'       => 'none',
+			'isSparter'    => true,
+			'payeeName'    => 'Beppe Brescia',
+			'payeeEmail'   => 'obiuan+spartwp@gmail.com',
+			'net'          => array(
+				'amount'   => $net,
+				'currency' => 'EUR',
+			),
+			'total'        => array(
+				'amount'   => $total,
+				'currency' => 'EUR',
+			),
+			'fees'         => $fees,
+			'authorizedAt' => null,
+			'capturedAt'   => null,
+			'releasedAt'   => null,
+		);
+	}
+
+	private function apply_to_snapshot( array $part, Event $event ): array {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- test fixture
+		$prior    = json_encode(
+			array(
+				'v'     => 1,
+				'parts' => array( $part ),
+			)
+		);
+		$captured = null;
+		$order    = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'get_id' )->andReturn( 95 );
+		$order->shouldReceive( 'get_meta' )->with( OrderSync::META_PAYMENT_PARTS, true )->andReturn( $prior );
+		$order->shouldReceive( 'get_meta' )->andReturn( '' );
+		$order->shouldReceive( 'add_order_note', 'payment_complete' );
+		$order->shouldReceive( 'update_meta_data' )->with( OrderSync::META_PAYMENT_PARTS, Mockery::capture( $captured ) );
+		$this->allow_short_id_capture( $order );
+
+		( new OrderSync( $this->null_logger() ) )->apply( $order, $event );
+
+		return $this->decode_parts( $captured );
+	}
+
 	public function test_payment_part_released_patches_snapshot_to_released(): void {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- test fixture
 		$prior    = json_encode(
@@ -1029,12 +1206,12 @@ final class OrderSyncTest extends TestCase {
 		);
 	}
 
-	private function payment_part( string $id, string $status, bool $is_sparter, string $name = 'Beppe Brescia', ?string $authorized_at = '2026-06-09T00:15:16Z', ?string $captured_at = '2026-06-09T00:15:18Z', ?string $released_at = null, string $email = 'obiuan+spartwp@gmail.com' ): WebhookPaymentPart {
+	private function payment_part( string $id, string $status, bool $is_sparter, string $name = 'Beppe Brescia', ?string $authorized_at = '2026-06-09T00:15:16Z', ?string $captured_at = '2026-06-09T00:15:18Z', ?string $released_at = null, string $email = 'obiuan+spartwp@gmail.com', array $fees = array( 'platform' => 5.00 ) ): WebhookPaymentPart {
 		$redacted = new WebhookContact( fullName: $name, email: $email );
 		$charge   = new WebhookCharge(
 			net:   new WebhookMoney( currency: 'EUR', amount: 195.00 ),
-			total: new WebhookMoney( currency: 'EUR', amount: 200.00 ),
-			fees:  array( 'platform' => 5.00 ),
+			total: new WebhookMoney( currency: 'EUR', amount: 195.00 + array_sum( $fees ) ),
+			fees:  $fees,
 		);
 
 		return new WebhookPaymentPart(
@@ -1090,12 +1267,12 @@ final class OrderSyncTest extends TestCase {
 		);
 	}
 
-	private function payment_authorized_event( string $payment_part_id, string $authorized_at, string $payee_name = '•••', string $payee_email = '•••' ): Event {
+	private function payment_authorized_event( string $payment_part_id, string $authorized_at, string $payee_name = '•••', string $payee_email = '•••', float $amount = 100.00 ): Event {
 		$data = new PaymentEnvelopeData(
 			orderShortId:     'ORD-1',
 			sessionId:        'spart-wc-abcd1234-99',
 			paymentPartId:    $payment_part_id,
-			amountAuthorized: new WebhookMoney( currency: 'EUR', amount: 100.00 ),
+			amountAuthorized: new WebhookMoney( currency: 'EUR', amount: $amount ),
 			payee:            new WebhookContact( fullName: $payee_name, email: $payee_email ),
 			authorizedAt:     $authorized_at,
 		);

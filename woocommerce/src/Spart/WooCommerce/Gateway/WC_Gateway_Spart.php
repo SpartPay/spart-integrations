@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Spart\WooCommerce\Gateway;
 
+use Spart\WooCommerce\Checkout\FailureCode;
 use Spart\WooCommerce\Checkout\LoadingScreen;
 use Spart\WooCommerce\Eligibility\EligibilityChecker;
 use Spart\WooCommerce\Http\WpHttpClientFactory;
@@ -34,6 +35,8 @@ class WC_Gateway_Spart extends \WC_Payment_Gateway {
 
 	/** Checkout field carrying the locale the shopper's checkout page rendered in. */
 	public const LOCALE_FIELD = 'spart_locale';
+
+	private const REUSED_ORDER_SESSION_KEYS = array( 'order_awaiting_payment', 'store_api_draft_order' );
 
 	/** Keep markup out of the persisted payment title. */
 	public function get_title(): string {
@@ -616,6 +619,9 @@ class WC_Gateway_Spart extends \WC_Payment_Gateway {
 
 		if ( ! $result->is_success() ) {
 			Plugin::order_disposer()->dispose( $order, $result, $correlation_id );
+			if ( FailureCode::SESSION_CONFLICT === $result->failure_code() ) {
+				self::detach_from_shopper_session( $order );
+			}
 
 			if ( function_exists( 'wc_add_notice' ) ) {
 				\wc_add_notice( $result->customer_message(), 'error' );
@@ -647,6 +653,23 @@ class WC_Gateway_Spart extends \WC_Payment_Gateway {
 			'result'   => 'success',
 			'redirect' => $result->redirect_url(),
 		);
+	}
+
+	/**
+	 * Stop WooCommerce from reusing this order for the shopper's next attempt.
+	 *
+	 * @param \WC_Order $order The order to detach.
+	 */
+	private static function detach_from_shopper_session( \WC_Order $order ): void {
+		$session = function_exists( 'WC' ) ? \WC()->session : null;
+		if ( null === $session ) {
+			return;
+		}
+		foreach ( self::REUSED_ORDER_SESSION_KEYS as $key ) {
+			if ( $order->get_id() === (int) $session->get( $key ) ) {
+				$session->set( $key, null );
+			}
+		}
 	}
 
 	/**

@@ -27,5 +27,8 @@ final class TimeoutTest extends WC_Spart_IntegrationTestCase {
 		$this->assertGreaterThanOrEqual( 28.0, $elapsed, 'Should respect ~30s SDK timeout.' );
 
 		wc_clear_notices();
+
+		\wp_cache_flush();
+		$this->assertInstanceOf( \WC_Order::class, \wc_get_order( $order->get_id() ) );
 	}
 }

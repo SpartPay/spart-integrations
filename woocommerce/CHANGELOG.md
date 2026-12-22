@@ -217,6 +217,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Retrying checkout no longer deletes an order the group can still pay for. A
+  failed checkout now deletes the pending order only when Spart rejected the
+  request and no payment link exists; after a timeout, a server error or any
+  other unclear failure the order stays **Pending payment**. If the order can no
+  longer be reused, the shopper's next attempt creates a new one.
+- The cart is emptied when the shopper returns from Spart, because the return
+  URL now carries the WooCommerce order key.
+- A cancelled or expired Spart order no longer changes a WooCommerce order that
+  was paid, or is being paid, with another method. Spart now closes an order, and
+  returns its stock, only while it is **Pending payment** and still set to Spart.
+- The **Spart payees** box shows what each payee paid, and their fee, as soon as
+  the payment is authorized.
 - Intents now use the checkout page's language instead of the site default.
 - Checkout loading popup and settings strings are now translated in Italian.
 - Settings page now correctly persists edits to all gateway fields. The previous `process_admin_options()` override read the WC form as a single nested array (`$_POST['woocommerce_spart_settings']`), but WooCommerce posts each field as a flat top-level key (`woocommerce_spart_<field_id>`). The override has been removed; the gateway now delegates to WooCommerce's parent implementation and exposes a `validate_password_field()` override that preserves stored secrets across saves.

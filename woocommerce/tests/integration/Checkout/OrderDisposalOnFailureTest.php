@@ -1,7 +1,5 @@
 <?php
 /**
- * Integration test: failed Spart checkout must destroy the pending order.
- *
  * @package Spart\WooCommerce\Tests\Integration
  */
 
@@ -54,6 +52,47 @@ final class OrderDisposalOnFailureTest extends WC_Spart_IntegrationTestCase {
 		);
 	}
 
+	/**
+	 * @dataProvider retry_failure_scenarios
+	 */
+	public function test_failed_retry_keeps_the_order_the_group_can_pay_for( string $scenario ): void {
+		$order_id = $this->make_order_with_reduced_managed_stock( 2 )['order']->get_id();
+		$gateway  = new WC_Gateway_Spart();
+
+		$this->set_stub_scenario( 'happy' );
+		$this->assertSame( 'success', $gateway->process_payment( $order_id )['result'] );
+
+		$this->set_stub_scenario( $scenario );
+		$this->assertSame( 'fail', $gateway->process_payment( $order_id )['result'] );
+		wc_clear_notices();
+
+		\wp_cache_flush();
+		$fetched = \wc_get_order( $order_id );
+		$this->assertInstanceOf( \WC_Order::class, $fetched );
+		$this->assertSame( 'pending', $fetched->get_status() );
+	}
+
+	public static function retry_failure_scenarios(): array {
+		return array(
+			'session conflict'   => array( 'session_conflict' ),
+			'server error (500)' => array( 'error_500' ),
+			'auth error (401)'   => array( 'error_401' ),
+			'validation (400)'   => array( 'error_400' ),
+		);
+	}
+
+	public function test_server_error_keeps_the_order_on_the_first_attempt(): void {
+		$this->set_stub_scenario( 'error_500' );
+		$order_id = $this->make_order_with_reduced_managed_stock( 2 )['order']->get_id();
+
+		$result = ( new WC_Gateway_Spart() )->process_payment( $order_id );
+		wc_clear_notices();
+
+		$this->assertSame( 'fail', $result['result'] );
+		\wp_cache_flush();
+		$this->assertInstanceOf( \WC_Order::class, \wc_get_order( $order_id ) );
+	}
+
 	public function test_success_path_does_not_delete_order(): void {
 		$this->set_stub_scenario( 'happy' );
 
@@ -75,9 +114,8 @@ final class OrderDisposalOnFailureTest extends WC_Spart_IntegrationTestCase {
 	 */
 	public static function failure_scenarios(): array {
 		return array(
-			'server error (500)' => array( 'error_500' ),
-			'auth error (401)'   => array( 'error_401' ),
-			'validation (400)'   => array( 'error_400' ),
+			'auth error (401)' => array( 'error_401' ),
+			'validation (400)' => array( 'error_400' ),
 		);
 	}
 }

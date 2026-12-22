@@ -9,6 +9,7 @@
         "wp-content/mu-plugins/spart-test-crash-injector.php": "./tests/integration/mu-plugins/spart-test-crash-injector.php"
     },
     "config": {
+        "AUTOMATIC_UPDATER_DISABLED": true,
         "WP_DEBUG": true,
         "WP_DEBUG_LOG": true,
         "SCRIPT_DEBUG": true,

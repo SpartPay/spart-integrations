@@ -11,10 +11,12 @@ namespace Spart\WooCommerce\Webhooks;
 
 use Spart\Sdk\Webhooks\Event;
 use Spart\Sdk\Webhooks\EventType;
+use Spart\Sdk\Webhooks\Models\WebhookMoney;
 use Spart\Sdk\Webhooks\OrderEnvelopeData;
 use Spart\Sdk\Webhooks\PaymentEnvelopeData;
 use Spart\Sdk\Webhooks\PaymentPartReleasedEnvelopeData;
 use Spart\WooCommerce\Checkout\CheckoutSession;
+use Spart\WooCommerce\Gateway\WC_Gateway_Spart;
 use Spart\WooCommerce\Logging\SpartLoggerInterface;
 
 /**
@@ -47,6 +49,8 @@ class OrderSync {
 	 * the Spart Info meta box to surface the merchant-facing order identifier.
 	 */
 	public const META_ORDER_SHORT_ID = '_spart_order_short_id';
+
+	public const PAYEE_FEE_KEY = 'SPART_PAYEE_FEE';
 
 	/**
 	 * Schema version stamped into the stored snapshot so the reader can
@@ -88,9 +92,9 @@ class OrderSync {
 			EventType::PaymentAuthorized => $this->on_payment_authorized( $order, $event ),
 			EventType::PaymentPartReleased => $this->on_payment_part_released( $order, $event ),
 			EventType::OrderCompleted    => $this->on_order_completed( $order, $event ),
-			EventType::OrderCanceled     => $this->on_order_canceled( $order ),
-			EventType::OrderExpired      => $this->on_order_expired( $order ),
-			EventType::IntentExpired     => $this->on_intent_expired( $order, $event ),
+			EventType::OrderCanceled     => $this->close_unpaid_order( $order, $event, 'cancelled', __( 'Cancelled in Spart', 'spart-woocommerce' ) ),
+			EventType::OrderExpired      => $this->close_unpaid_order( $order, $event, 'failed', __( 'Spart intent expired', 'spart-woocommerce' ) ),
+			EventType::IntentExpired     => $this->close_unpaid_order( $order, $event, 'failed', __( 'Spart checkout expired before the shopper completed it', 'spart-woocommerce' ) ),
 			EventType::WebhookTest       => $this->on_unexpected_test_event( $order, $event ),
 			null                         => $this->on_unknown_event_type( $order, $event ),
 		};
@@ -140,6 +144,20 @@ class OrderSync {
 			$captured_at   = $this->coalesce_ts( $existing['capturedAt'] ?? null, $part->capturedAt );
 			$released_at   = $this->coalesce_ts( $existing['releasedAt'] ?? null, $part->releasedAt );
 
+			$charge = array(
+				'total' => array(
+					'amount'   => $part->payeeCharge->total->amount,
+					'currency' => $part->payeeCharge->total->currency,
+				),
+				'fees'  => $part->payeeCharge->fees,
+			);
+			if ( EventType::OrderCreated === $event->knownType && isset( $existing['authorizedAt'], $existing['total'], $existing['fees'] ) ) {
+				$charge = array(
+					'total' => $existing['total'],
+					'fees'  => $existing['fees'],
+				);
+			}
+
 			$current[ $part->id ] = array(
 				'id'           => $part->id,
 				'amount'       => $part->amount,
@@ -152,11 +170,8 @@ class OrderSync {
 					'amount'   => $part->payeeCharge->net->amount,
 					'currency' => $part->payeeCharge->net->currency,
 				),
-				'total'        => array(
-					'amount'   => $part->payeeCharge->total->amount,
-					'currency' => $part->payeeCharge->total->currency,
-				),
-				'fees'         => $part->payeeCharge->fees,
+				'total'        => $charge['total'],
+				'fees'         => $charge['fees'],
 				'authorizedAt' => $authorized_at,
 				'capturedAt'   => $captured_at,
 				'releasedAt'   => $released_at,
@@ -313,13 +328,14 @@ class OrderSync {
 	 * payee-charge/split data needed to synthesise a renderable row, and the
 	 * eventual full snapshot will carry correct state.
 	 *
-	 * @param \WC_Order $order    The resolved WC order.
-	 * @param Event     $event    The verified SDK event.
-	 * @param string    $part_id  The payment-part id to patch.
-	 * @param string    $ts_field One of 'authorizedAt' | 'releasedAt'.
-	 * @param string    $ts_value The ISO 8601 timestamp from the event.
+	 * @param \WC_Order         $order    The resolved WC order.
+	 * @param Event             $event    The verified SDK event.
+	 * @param string            $part_id  The payment-part id to patch.
+	 * @param string            $ts_field One of 'authorizedAt' | 'releasedAt'.
+	 * @param string            $ts_value The ISO 8601 timestamp from the event.
+	 * @param WebhookMoney|null $paid     The amount paid; sets the part's total and fee.
 	 */
-	private function patch_part_timestamp( \WC_Order $order, Event $event, string $part_id, string $ts_field, string $ts_value ): void {
+	private function patch_part_timestamp( \WC_Order $order, Event $event, string $part_id, string $ts_field, string $ts_value, ?WebhookMoney $paid = null ): void {
 		$map = $this->read_parts_map( $order );
 		if ( ! isset( $map[ $part_id ] ) ) {
 			$this->logger->debug(
@@ -343,9 +359,32 @@ class OrderSync {
 			$part['capturedAt'] ?? null,
 			$part['releasedAt'] ?? null
 		);
-		$map[ $part_id ]   = $part;
+		$map[ $part_id ]   = null !== $paid && 'authorized' === $part['status'] ? $this->with_amount_paid( $part, $paid ) : $part;
 
 		$this->write_parts_map( $order, $event, $map );
+	}
+
+	/**
+	 * Set a part's total and fee from the amount paid, if currencies match.
+	 *
+	 * @param array<string, mixed> $part The stored part.
+	 * @param WebhookMoney         $paid The amount the payee paid.
+	 * @return array<string, mixed>
+	 */
+	private function with_amount_paid( array $part, WebhookMoney $paid ): array {
+		$net = $part['net'] ?? null;
+		if ( ! is_array( $net ) || ! is_numeric( $net['amount'] ?? null ) || ( $net['currency'] ?? null ) !== $paid->currency ) {
+			return $part;
+		}
+
+		$part['total'] = array(
+			'amount'   => $paid->amount,
+			'currency' => $paid->currency,
+		);
+		$part['fees']  = array(
+			self::PAYEE_FEE_KEY => round( $paid->amount - (float) $net['amount'], 3 ),
+		);
+		return $part;
 	}
 
 	/**
@@ -422,7 +461,7 @@ class OrderSync {
 	}
 
 	/**
-	 * Add a note to the order when a payment part is authorized.
+	 * Note a payment authorization and record the amount paid.
 	 *
 	 * @param \WC_Order $order The resolved WC order.
 	 * @param Event     $event The verified SDK event (data: PaymentEnvelopeData).
@@ -443,7 +482,7 @@ class OrderSync {
 				)
 			)
 		);
-		$this->patch_part_timestamp( $order, $event, $data->paymentPartId, 'authorizedAt', $data->authorizedAt );
+		$this->patch_part_timestamp( $order, $event, $data->paymentPartId, 'authorizedAt', $data->authorizedAt, $data->amountAuthorized );
 	}
 
 	/**
@@ -490,48 +529,31 @@ class OrderSync {
 	}
 
 	/**
-	 * Transition the WC order to cancelled when Spart cancels it.
+	 * Close an unpaid Spart order and restore its stock.
 	 *
-	 * @param \WC_Order $order The resolved WC order.
+	 * @param \WC_Order $order  The resolved WC order.
+	 * @param Event     $event  The verified SDK event.
+	 * @param string    $status The WC status to move the order to.
+	 * @param string    $note   The order note explaining why.
 	 */
-	private function on_order_canceled( \WC_Order $order ): void {
-		$order->update_status( 'cancelled', __( 'Cancelled in Spart', 'spart-woocommerce' ) );
-		$this->restore_managed_stock( $order );
-	}
-
-	/**
-	 * Transition the WC order to failed when the Spart intent expires.
-	 *
-	 * @param \WC_Order $order The resolved WC order.
-	 */
-	private function on_order_expired( \WC_Order $order ): void {
-		$order->update_status( 'failed', __( 'Spart intent expired', 'spart-woocommerce' ) );
-		$this->restore_managed_stock( $order );
-	}
-
-	/**
-	 * `intent.expired`: fail a pending order; other statuses are left alone, so replays are no-ops.
-	 *
-	 * @param \WC_Order $order The WC order.
-	 * @param Event     $event The webhook event.
-	 */
-	private function on_intent_expired( \WC_Order $order, Event $event ): void {
-		if ( ! $order->has_status( 'pending' ) ) {
+	private function close_unpaid_order( \WC_Order $order, Event $event, string $status, string $note ): void {
+		if ( ! $order->has_status( array( 'pending', $status ) ) || WC_Gateway_Spart::GATEWAY_ID !== $order->get_payment_method() ) {
 			$this->logger->info(
-				'webhook.intent.expired.ignored',
+				'webhook.' . $event->type . '.ignored',
 				$this->with_correlation(
 					$order,
 					array(
-						'wc_order_id' => $order->get_id(),
-						'event_id'    => $event->id,
-						'status'      => $order->get_status(),
+						'wc_order_id'    => $order->get_id(),
+						'event_id'       => $event->id,
+						'status'         => $order->get_status(),
+						'payment_method' => $order->get_payment_method(),
 					)
 				)
 			);
 			return;
 		}
 
-		$order->update_status( 'failed', __( 'Spart checkout expired before the shopper completed it', 'spart-woocommerce' ) );
+		$order->update_status( $status, $note );
 		$this->restore_managed_stock( $order );
 	}
 

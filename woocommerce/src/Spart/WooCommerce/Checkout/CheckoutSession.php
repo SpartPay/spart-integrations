@@ -206,10 +206,13 @@ class CheckoutSession {
 				$base_context
 			);
 		} catch ( SpartValidationException | \InvalidArgumentException $e ) {
+			$failure_code = FailureCode::from_exception( $e );
 			return $this->fail(
 				$e,
-				$e instanceof SpartValidationException ? FailureCode::VALIDATION : FailureCode::MALFORMED,
-				__( 'Some checkout data is invalid. Please review your cart.', 'spart-woocommerce' ),
+				$failure_code,
+				FailureCode::SESSION_CONFLICT === $failure_code
+					? __( "We couldn't start your payment. Please try again.", 'spart-woocommerce' )
+					: __( 'Some checkout data is invalid. Please review your cart.', 'spart-woocommerce' ),
 				'warning',
 				$api_key,
 				$base_context

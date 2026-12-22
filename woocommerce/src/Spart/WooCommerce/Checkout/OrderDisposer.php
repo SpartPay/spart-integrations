@@ -12,6 +12,7 @@ namespace Spart\WooCommerce\Checkout;
 use Spart\WooCommerce\Logging\ErrorSanitizer;
 use Spart\WooCommerce\Logging\LogEvents;
 use Spart\WooCommerce\Logging\SpartLoggerInterface;
+use Spart\WooCommerce\Webhooks\OrderSync;
 
 /**
  * Single-purpose helper invoked by WC_Gateway_Spart::process_payment when
@@ -112,14 +113,18 @@ final class OrderDisposer implements OrderDisposerInterface {
 	 *
 	 * Stock restoration and order deletion are NOT gated by this allowlist:
 	 * stock-hold is a temporary inventory concern with no monetary abuse
-	 * vector (the shopper cannot take possession of the items), and
-	 * delete-first is fundamental to the disposer's purpose.
+	 * vector.
 	 */
 	private const SHOPPER_CONTROLLABLE_FAILURE_CODES = array(
 		FailureCode::FREE_ORDER,
 		FailureCode::VALIDATION,
 		FailureCode::MISSING_API_KEY,
 		FailureCode::MALFORMED,
+	);
+
+	private const REJECTED_FAILURE_CODES = array(
+		...self::SHOPPER_CONTROLLABLE_FAILURE_CODES,
+		FailureCode::AUTH_FAILED,
 	);
 
 	/**
@@ -148,7 +153,7 @@ final class OrderDisposer implements OrderDisposerInterface {
 	) {}
 
 	/**
-	 * Reverse side effects of order creation and delete the order.
+	 * Delete the order and reverse its side effects, unless it may still be paid.
 	 *
 	 * @param \WC_Order      $order          The pending order to dispose of.
 	 * @param CheckoutResult $result         The failure result that triggered disposal.
@@ -200,6 +205,23 @@ final class OrderDisposer implements OrderDisposerInterface {
 		}
 
 		try {
+			$order->read_meta_data( true );
+			$has_intent = '' !== (string) $order->get_meta( CheckoutSession::META_INTENT_SHORT_ID )
+				|| '' !== (string) $order->get_meta( OrderSync::META_ORDER_SHORT_ID );
+			if ( $has_intent || ! in_array( $failure_code, self::REJECTED_FAILURE_CODES, true ) ) {
+				$this->logger->info(
+					'Spart skipped disposal: the order may still be paid through Spart.',
+					array_merge(
+						$base_context,
+						array(
+							'event'  => self::EVENT_SKIPPED,
+							'reason' => $has_intent ? 'has_intent' : 'intent_may_exist',
+						)
+					)
+				);
+				return;
+			}
+
 			$this->safe_do_action(
 				self::HOOK_DISPOSING,
 				array( $order, $result, $correlation_id ),
