@@ -218,7 +218,7 @@ final class OrderSyncTest extends TestCase {
 		Monkey\Actions\expectDone( 'spart_webhook_before_apply' )->once();
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->with( 'pending' )->andReturn( true );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
 		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'cancelled', 'Cancelled in Spart' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array() );
@@ -233,7 +233,7 @@ final class OrderSyncTest extends TestCase {
 		Monkey\Actions\expectDone( 'spart_webhook_before_apply' )->once();
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->with( 'pending' )->andReturn( true );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
 		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'failed', 'Spart intent expired' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array() );
@@ -248,7 +248,7 @@ final class OrderSyncTest extends TestCase {
 		Monkey\Actions\expectDone( 'spart_webhook_before_apply' )->once();
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->with( 'pending' )->andReturn( true );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
 		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )
 			->once()
@@ -267,7 +267,7 @@ final class OrderSyncTest extends TestCase {
 		Monkey\Functions\expect( 'wc_update_product_stock' )->never();
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->with( 'pending' )->andReturn( 'pending' === $status );
+		$order->shouldReceive( 'has_status' )->andReturn( 'pending' === $status );
 		$order->shouldReceive( 'get_status' )->andReturn( $status );
 		$order->shouldReceive( 'get_payment_method' )->andReturn( $payment_method );
 		$order->shouldReceive( 'get_id' )->andReturn( 42 );
@@ -308,26 +308,6 @@ final class OrderSyncTest extends TestCase {
 		}
 	}
 
-	public function test_intent_expired_replay_on_failed_order_is_a_noop(): void {
-		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )
-			->twice()
-			->with( 'pending' )
-			->andReturn( true, false );
-		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
-		$order->shouldReceive( 'update_status' )->once()->with( 'failed', Mockery::type( 'string' ) );
-		$order->shouldReceive( 'get_items' )->once()->andReturn( array() );
-		$order->shouldReceive( 'get_status' )->andReturn( 'failed' );
-		$order->shouldReceive( 'get_id' )->andReturn( 42 );
-		$order->shouldReceive( 'get_meta' )->andReturn( '' );
-
-		$sync  = new OrderSync( $this->null_logger() );
-		$event = $this->intent_expired_event( 'evt_intent_expired_3' );
-		$sync->apply( $order, $event );
-		$sync->apply( $order, $event );
-		$this->addToAssertionCount( 1 );
-	}
-
 	public function test_order_canceled_restores_managed_stock_per_line_item(): void {
 		Monkey\Actions\expectDone( 'spart_webhook_before_apply' )->once();
 		Monkey\Functions\expect( 'wc_update_product_stock' )->once()->with(
@@ -346,7 +326,7 @@ final class OrderSyncTest extends TestCase {
 		$item->shouldReceive( 'save' )->once();
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->with( 'pending' )->andReturn( true );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
 		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'cancelled', 'Cancelled in Spart' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array( $item ) );
@@ -357,24 +337,56 @@ final class OrderSyncTest extends TestCase {
 		$this->addToAssertionCount( 1 );
 	}
 
-	public function test_order_canceled_leaves_the_order_open_for_the_retry_when_stock_restore_fails(): void {
-		Monkey\Functions\expect( 'wc_update_product_stock' )->once()->andThrow( new \RuntimeException( 'db gone' ) );
+	public function test_retried_close_restores_the_stock_the_first_attempt_could_not(): void {
+		$status = 'pending';
+		$order  = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'has_status' )->andReturnUsing(
+			static function ( $statuses ) use ( &$status ): bool {
+				return in_array( $status, (array) $statuses, true );
+			}
+		);
+		$order->shouldReceive( 'update_status' )->andReturnUsing(
+			static function ( string $new_status ) use ( &$status ): bool {
+				$status = $new_status;
+				return true;
+			}
+		);
+		$order->shouldReceive( 'get_status' )->andReturn( 'cancelled' );
+		$order->shouldReceive( 'get_id' )->andReturn( 42 );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
+		$this->allow_short_id_capture( $order );
 
 		$product = Mockery::mock( \WC_Product::class );
 		$product->shouldReceive( 'managing_stock' )->andReturn( true );
 		$item = Mockery::mock( \WC_Order_Item_Product::class );
 		$item->shouldReceive( 'get_meta' )->with( '_reduced_stock', true )->andReturn( 3 );
 		$item->shouldReceive( 'get_product' )->andReturn( $product );
-
-		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->with( 'pending' )->andReturn( true );
-		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
+		$item->shouldReceive( 'delete_meta_data' )->once()->with( '_reduced_stock' );
+		$item->shouldReceive( 'save' )->once();
 		$order->shouldReceive( 'get_items' )->andReturn( array( $item ) );
-		$order->shouldReceive( 'update_status' )->never();
-		$this->allow_short_id_capture( $order );
 
-		$this->expectExceptionMessage( 'db gone' );
-		( new OrderSync( $this->null_logger() ) )->apply( $order, $this->order_event( EventType::OrderCanceled, 'ORD-Z' ) );
+		$attempts = 0;
+		Monkey\Functions\when( 'wc_update_product_stock' )->alias(
+			static function () use ( &$attempts ): void {
+				if ( 1 === ++$attempts ) {
+					throw new \RuntimeException( 'db gone' );
+				}
+			}
+		);
+
+		$sync  = new OrderSync( $this->null_logger() );
+		$event = $this->order_event( EventType::OrderCanceled, 'ORD-Z' );
+		try {
+			$sync->apply( $order, $event );
+			$this->fail( 'The first attempt should fail so Spart retries it.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'db gone', $e->getMessage() );
+		}
+		$this->assertSame( 'cancelled', $status );
+
+		$sync->apply( $order, $event );
+
+		$this->assertSame( 2, $attempts );
 	}
 
 	public function test_order_canceled_skips_stock_restore_when_no_reduced_meta(): void {
@@ -385,7 +397,7 @@ final class OrderSyncTest extends TestCase {
 		$item->shouldReceive( 'get_meta' )->with( '_reduced_stock', true )->andReturn( 0 );
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->with( 'pending' )->andReturn( true );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
 		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'cancelled', 'Cancelled in Spart' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array( $item ) );
@@ -408,7 +420,7 @@ final class OrderSyncTest extends TestCase {
 		$item->shouldReceive( 'get_product' )->once()->andReturn( $product );
 
 		$order = Mockery::mock( \WC_Order::class );
-		$order->shouldReceive( 'has_status' )->with( 'pending' )->andReturn( true );
+		$order->shouldReceive( 'has_status' )->andReturn( true );
 		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
 		$order->shouldReceive( 'update_status' )->once()->with( 'cancelled', 'Cancelled in Spart' );
 		$order->shouldReceive( 'get_items' )->once()->andReturn( array( $item ) );

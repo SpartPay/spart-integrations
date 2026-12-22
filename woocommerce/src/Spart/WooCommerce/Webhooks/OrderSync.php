@@ -538,8 +538,8 @@ class OrderSync {
 	/**
 	 * Close an order that Spart ended without a full payment, and restore its stock.
 	 *
-	 * Only a pending order still using the Spart gateway is touched: any other
-	 * order was already closed, or the shopper is paying for it another way.
+	 * Only an order still using the Spart gateway is touched, and only while it is
+	 * pending or already in the closing status, so a retry can finish the stock.
 	 *
 	 * @param \WC_Order $order  The resolved WC order.
 	 * @param Event     $event  The verified SDK event.
@@ -547,7 +547,7 @@ class OrderSync {
 	 * @param string    $note   The order note explaining why.
 	 */
 	private function close_unpaid_order( \WC_Order $order, Event $event, string $status, string $note ): void {
-		if ( ! $order->has_status( 'pending' ) || WC_Gateway_Spart::GATEWAY_ID !== $order->get_payment_method() ) {
+		if ( ! $order->has_status( array( 'pending', $status ) ) || WC_Gateway_Spart::GATEWAY_ID !== $order->get_payment_method() ) {
 			$this->logger->info(
 				'webhook.' . $event->type . '.ignored',
 				$this->with_correlation(
@@ -563,8 +563,8 @@ class OrderSync {
 			return;
 		}
 
-		$this->restore_managed_stock( $order );
 		$order->update_status( $status, $note );
+		$this->restore_managed_stock( $order );
 	}
 
 	/**
