@@ -19,6 +19,7 @@ use Spart\WooCommerce\Checkout\OrderDisposer;
 use Spart\WooCommerce\Logging\LogEvents;
 use Spart\WooCommerce\Logging\SpartLoggerInterface;
 use Spart\WooCommerce\Tests\Unit\Fixtures\RecordingSpartLogger;
+use Spart\WooCommerce\Webhooks\OrderSync;
 
 final class OrderDisposerTest extends TestCase {
 
@@ -486,6 +487,30 @@ final class OrderDisposerTest extends TestCase {
 		$this->disposer( new RecordingSpartLogger() )->dispose( $order, CheckoutResult::failure( 'msg.', 'log.', FailureCode::VALIDATION ), 'corr-parallel' );
 
 		$this->assertSame( array(), $this->function_calls );
+	}
+
+	public function test_dispose_keeps_an_order_a_spart_webhook_already_reached(): void {
+		$order = $this->order_spy( 63 );
+		$order->update_meta_data( OrderSync::META_ORDER_SHORT_ID, 'ORD-1' );
+		$this->function_calls = array();
+
+		$this->disposer( new RecordingSpartLogger() )->dispose( $order, CheckoutResult::failure( 'msg.', 'log.', FailureCode::VALIDATION ), 'corr-has-spart-order' );
+
+		$this->assertSame( array(), $this->function_calls );
+	}
+
+	public function test_dispose_keeps_the_order_when_its_meta_cannot_be_reread(): void {
+		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'get_id' )->andReturn( 64 );
+		$order->shouldReceive( 'get_status' )->andReturn( 'pending' );
+		$order->shouldReceive( 'get_meta' )->andReturn( '' );
+		$order->shouldReceive( 'read_meta_data' )->andThrow( new \RuntimeException( 'db gone' ) );
+		$order->shouldReceive( 'delete' )->never();
+		$logger = new RecordingSpartLogger();
+
+		$this->disposer( $logger )->dispose( $order, CheckoutResult::failure( 'msg.', 'log.', FailureCode::VALIDATION ), 'corr-reread' );
+
+		$this->assertCount( 1, $logger->calls_for_event( LogEvents::DISPOSAL_FAILED ) );
 	}
 
 	/** @return iterable<string, array{0: string}> */

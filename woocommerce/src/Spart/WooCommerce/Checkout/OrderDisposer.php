@@ -12,6 +12,7 @@ namespace Spart\WooCommerce\Checkout;
 use Spart\WooCommerce\Logging\ErrorSanitizer;
 use Spart\WooCommerce\Logging\LogEvents;
 use Spart\WooCommerce\Logging\SpartLoggerInterface;
+use Spart\WooCommerce\Webhooks\OrderSync;
 
 /**
  * Single-purpose helper invoked by WC_Gateway_Spart::process_payment when
@@ -213,23 +214,24 @@ final class OrderDisposer implements OrderDisposerInterface {
 			return;
 		}
 
-		$order->read_meta_data( true );
-		$has_intent = '' !== (string) $order->get_meta( CheckoutSession::META_INTENT_SHORT_ID );
-		if ( $has_intent || ! in_array( $failure_code, self::REJECTED_FAILURE_CODES, true ) ) {
-			$this->logger->info(
-				'Spart skipped disposal: the order may still be paid through Spart.',
-				array_merge(
-					$base_context,
-					array(
-						'event'  => self::EVENT_SKIPPED,
-						'reason' => $has_intent ? 'has_intent' : 'intent_may_exist',
-					)
-				)
-			);
-			return;
-		}
-
 		try {
+			$order->read_meta_data( true );
+			$has_intent = '' !== (string) $order->get_meta( CheckoutSession::META_INTENT_SHORT_ID )
+				|| '' !== (string) $order->get_meta( OrderSync::META_ORDER_SHORT_ID );
+			if ( $has_intent || ! in_array( $failure_code, self::REJECTED_FAILURE_CODES, true ) ) {
+				$this->logger->info(
+					'Spart skipped disposal: the order may still be paid through Spart.',
+					array_merge(
+						$base_context,
+						array(
+							'event'  => self::EVENT_SKIPPED,
+							'reason' => $has_intent ? 'has_intent' : 'intent_may_exist',
+						)
+					)
+				);
+				return;
+			}
+
 			$this->safe_do_action(
 				self::HOOK_DISPOSING,
 				array( $order, $result, $correlation_id ),
