@@ -563,8 +563,8 @@ class OrderSync {
 			return;
 		}
 
-		$order->update_status( $status, $note );
 		$this->restore_managed_stock( $order );
+		$order->update_status( $status, $note );
 	}
 
 	/**

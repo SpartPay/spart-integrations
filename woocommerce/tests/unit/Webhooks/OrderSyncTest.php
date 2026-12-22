@@ -357,6 +357,26 @@ final class OrderSyncTest extends TestCase {
 		$this->addToAssertionCount( 1 );
 	}
 
+	public function test_order_canceled_leaves_the_order_open_for_the_retry_when_stock_restore_fails(): void {
+		Monkey\Functions\expect( 'wc_update_product_stock' )->once()->andThrow( new \RuntimeException( 'db gone' ) );
+
+		$product = Mockery::mock( \WC_Product::class );
+		$product->shouldReceive( 'managing_stock' )->andReturn( true );
+		$item = Mockery::mock( \WC_Order_Item_Product::class );
+		$item->shouldReceive( 'get_meta' )->with( '_reduced_stock', true )->andReturn( 3 );
+		$item->shouldReceive( 'get_product' )->andReturn( $product );
+
+		$order = Mockery::mock( \WC_Order::class );
+		$order->shouldReceive( 'has_status' )->with( 'pending' )->andReturn( true );
+		$order->shouldReceive( 'get_payment_method' )->andReturn( 'spart' );
+		$order->shouldReceive( 'get_items' )->andReturn( array( $item ) );
+		$order->shouldReceive( 'update_status' )->never();
+		$this->allow_short_id_capture( $order );
+
+		$this->expectExceptionMessage( 'db gone' );
+		( new OrderSync( $this->null_logger() ) )->apply( $order, $this->order_event( EventType::OrderCanceled, 'ORD-Z' ) );
+	}
+
 	public function test_order_canceled_skips_stock_restore_when_no_reduced_meta(): void {
 		Monkey\Actions\expectDone( 'spart_webhook_before_apply' )->once();
 		Monkey\Functions\expect( 'wc_update_product_stock' )->never();
