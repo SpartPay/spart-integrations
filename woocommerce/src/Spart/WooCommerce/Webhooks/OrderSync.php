@@ -364,7 +364,7 @@ class OrderSync {
 			$part['capturedAt'] ?? null,
 			$part['releasedAt'] ?? null
 		);
-		$map[ $part_id ]   = null === $paid ? $part : $this->with_amount_paid( $part, $paid );
+		$map[ $part_id ]   = null !== $paid && 'authorized' === $part['status'] ? $this->with_amount_paid( $part, $paid ) : $part;
 
 		$this->write_parts_map( $order, $event, $map );
 	}

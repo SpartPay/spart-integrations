@@ -830,6 +830,17 @@ final class OrderSyncTest extends TestCase {
 		$this->assertEquals( $stored['fees'], $parts['A']['fees'] );
 	}
 
+	public function test_late_payment_authorized_keeps_the_amounts_of_a_captured_part(): void {
+		$stored               = $this->stored_part( 195.0, 200.0, array( 'platform' => 5.0 ) );
+		$stored['capturedAt'] = '2026-06-09T00:25:00Z';
+
+		$parts = $this->apply_to_snapshot( $stored, $this->payment_authorized_event( 'A', '2026-06-09T00:20:00Z', amount: 199.0 ) );
+
+		$this->assertSame( '2026-06-09T00:20:00Z', $parts['A']['authorizedAt'] );
+		$this->assertEquals( $stored['total'], $parts['A']['total'] );
+		$this->assertEquals( $stored['fees'], $parts['A']['fees'] );
+	}
+
 	public function test_late_order_created_keeps_the_amounts_of_a_paid_part(): void {
 		$stored                 = $this->stored_part( 195.0, 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) );
 		$stored['authorizedAt'] = '2026-06-09T00:20:00Z';
