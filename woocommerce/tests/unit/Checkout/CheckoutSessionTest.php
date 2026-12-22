@@ -62,6 +62,9 @@ final class CheckoutSessionTest extends TestCase {
 		Monkey\Functions\when( 'wc_get_endpoint_url' )->alias(
 			static fn ( $endpoint, $value ) => 'https://shop.example/order-received/' . $value . '/'
 		);
+		Monkey\Functions\when( 'add_query_arg' )->alias(
+			static fn ( string $key, string $value, string $url ): string => $url . ( str_contains( $url, '?' ) ? '&' : '?' ) . $key . '=' . $value
+		);
 		Monkey\Functions\when( 'wp_json_encode' )->alias(
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- We ARE the wp_json_encode stub.
 			static fn ( $data ) => json_encode( $data )
@@ -346,6 +349,29 @@ final class CheckoutSessionTest extends TestCase {
 			'unknown'     => array( new \RuntimeException( 'mystery' ), "couldn't start your payment" ),
 			'invalid-arg' => array( new \InvalidArgumentException( 'bad' ), 'invalid' ),
 		);
+	}
+
+	public function test_reused_session_with_changed_details_is_reported_as_a_conflict(): void {
+		$body = (string) wp_json_encode(
+			array(
+				'isSuccessful' => false,
+				'value'        => null,
+				'error'        => array(
+					'code'    => 'intent.session_conflict',
+					'message' => 'SessionId has already been used.',
+				),
+			)
+		);
+
+		$factory = Mockery::mock( SpartClientFactoryInterface::class );
+		$factory->shouldReceive( 'api_key' )->andReturn( 'sk_live_x' );
+		$factory->shouldReceive( 'create' )->andReturn( $this->make_real_client_returning( 400, $body ) );
+
+		$session = new CheckoutSession( $factory, new IntentRequestBuilder( 10080 ), new NullSpartLogger() );
+		$result  = $session->checkout( $this->make_order(), 'test-corr-id' );
+
+		$this->assertSame( FailureCode::SESSION_CONFLICT, $result->failure_code() );
+		$this->assertStringContainsString( 'Please try again', $result->customer_message() );
 	}
 
 	public function test_failure_carries_lowercase_failure_code_token(): void {

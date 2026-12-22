@@ -41,6 +41,7 @@ final class FailureCodeTest extends TestCase {
 			'transport'       => array( new SpartTransportException( 'curl' ), FailureCode::TRANSPORT ),
 			'server'          => array( new SpartServerException( '5xx' ), FailureCode::SERVER_ERROR ),
 			'api base'        => array( new SpartApiException( 'generic' ), FailureCode::API_ERROR ),
+			'conflict'        => array( new SpartValidationException( 'used', 400, 'intent.session_conflict' ), FailureCode::SESSION_CONFLICT ),
 			'malformed'       => array( new \InvalidArgumentException( 'bad arg' ), FailureCode::MALFORMED ),
 			'unknown'         => array( new \RuntimeException( 'mystery' ), FailureCode::UNKNOWN ),
 		);

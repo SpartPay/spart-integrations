@@ -260,6 +260,63 @@ final class ProcessPaymentTest extends TestCase {
 		$this->assertCount( 0, $disposer->calls );
 	}
 
+	/**
+	 * @dataProvider reused_order_session_keys
+	 */
+	public function test_session_conflict_lets_the_next_attempt_create_a_new_order( string $session_key ): void {
+		$data = $this->session_after_failure( FailureCode::SESSION_CONFLICT, array( $session_key => 21 ) );
+
+		$this->assertNull( $data[ $session_key ] );
+	}
+
+	/** @return iterable<string, array{0: string}> */
+	public static function reused_order_session_keys(): iterable {
+		yield 'classic checkout' => array( 'order_awaiting_payment' );
+		yield 'blocks checkout'  => array( 'store_api_draft_order' );
+	}
+
+	public function test_session_conflict_leaves_another_order_in_the_session(): void {
+		$data = $this->session_after_failure( FailureCode::SESSION_CONFLICT, array( 'order_awaiting_payment' => 22 ) );
+
+		$this->assertSame( array( 'order_awaiting_payment' => 22 ), $data );
+	}
+
+	public function test_inconclusive_failure_keeps_the_order_in_the_session_for_the_retry(): void {
+		$data = $this->session_after_failure( FailureCode::TIMEOUT, array( 'order_awaiting_payment' => 21 ) );
+
+		$this->assertSame( array( 'order_awaiting_payment' => 21 ), $data );
+	}
+
+	/**
+	 * @param array<string, mixed> $data WooCommerce session contents before the attempt.
+	 * @return array<string, mixed> Contents after order 21 fails with the given code.
+	 */
+	private function session_after_failure( string $failure_code, array $data ): array {
+		$wc_session = new class( $data ) {
+			/** @param array<string, mixed> $data */
+			public function __construct( public array $data ) {}
+			public function get( string $key, mixed $fallback = null ): mixed {
+				return $this->data[ $key ] ?? $fallback;
+			}
+			public function set( string $key, mixed $value ): void {
+				$this->data[ $key ] = $value;
+			}
+		};
+		Monkey\Functions\when( 'WC' )->justReturn( (object) array( 'session' => $wc_session ) );
+		Monkey\Functions\when( 'wc_get_order' )->justReturn( $this->order( 21 ) );
+		Monkey\Functions\when( 'wc_add_notice' )->justReturn( null );
+		Monkey\Functions\when( 'wp_generate_uuid4' )->justReturn( 'corr-uuid-21' );
+
+		$session = Mockery::mock( CheckoutSession::class );
+		$session->shouldReceive( 'checkout' )->andReturn( CheckoutResult::failure( 'No.', 'log.', $failure_code ) );
+		$this->inject_session( $session );
+		Plugin::set_order_disposer_for_tests( new DisposerSpy() );
+
+		( new WC_Gateway_Spart() )->process_payment( 21 );
+
+		return $wc_session->data;
+	}
+
 	private function order( int $id ): \WC_Order {
 		$o = new \WC_Order();
 		$o->__test_init(

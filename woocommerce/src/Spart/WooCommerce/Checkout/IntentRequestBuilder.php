@@ -27,7 +27,8 @@ use Spart\WooCommerce\Settings\Schema;
  *  - Image URIs that aren't absolute http(s) are normalised via home_url()
  *    when they start with "/", or dropped otherwise.
  *  - The session ID is derived from the site token and the WC order ID.
- *  - returnUri := wc_get_endpoint_url('order-received', orderId, '');
+ *  - returnUri := wc_get_endpoint_url('order-received', orderId, checkoutUrl)
+ *    plus the order key, which WooCommerce needs to empty the cart on return;
  *    cancelUri := wc_get_checkout_url();
  *    maxDuration is taken from $defaultOrderDurationMinutes (injected via
  *    constructor, read from the merchant settings at plugin boot time).
@@ -201,19 +202,32 @@ final class IntentRequestBuilder {
 	 * $post permalink which is null in admin/REST/integration contexts and yields
 	 * a relative path that fails OrderOptions::isAbsoluteHttpUri().
 	 *
+	 * WooCommerce empties the shopper's cart on this page only when the URL
+	 * carries the order key.
+	 *
 	 * @param \WC_Order $order The order to derive the return URL for.
 	 */
 	private function return_uri_for( \WC_Order $order ): string {
 		if ( function_exists( 'wc_get_endpoint_url' ) && function_exists( 'wc_get_checkout_url' ) ) {
 			$base = (string) \wc_get_checkout_url();
 			if ( '' !== $base ) {
-				return (string) \wc_get_endpoint_url( 'order-received', (string) $order->get_id(), $base );
+				return $this->with_order_key( (string) \wc_get_endpoint_url( 'order-received', (string) $order->get_id(), $base ), $order );
 			}
 		}
 		if ( function_exists( 'home_url' ) ) {
-			return rtrim( (string) \home_url(), '/' ) . '/?order-received=' . (string) $order->get_id();
+			return $this->with_order_key( rtrim( (string) \home_url(), '/' ) . '/?order-received=' . (string) $order->get_id(), $order );
 		}
 		return '';
+	}
+
+	/**
+	 * Add the order key to an order-received URL.
+	 *
+	 * @param string    $url   The order-received URL.
+	 * @param \WC_Order $order The order the URL points at.
+	 */
+	private function with_order_key( string $url, \WC_Order $order ): string {
+		return (string) \add_query_arg( 'key', $order->get_order_key(), $url );
 	}
 
 	/**

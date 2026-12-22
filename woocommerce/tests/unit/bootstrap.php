@@ -143,6 +143,7 @@ if ( ! class_exists( 'WC_Order' ) ) {
         }
 
         public function get_id(): int { return (int) ( $this->data['id'] ?? 0 ); }
+        public function get_order_key(): string { return 'wc_order_key' . $this->get_id(); }
         public function get_status(): string { return (string) ( $this->data['status'] ?? 'pending' ); }
         public function get_currency(): string { return (string) ( $this->data['currency'] ?? 'USD' ); }
         public function get_total(): string { return (string) ( $this->data['total'] ?? '0' ); }

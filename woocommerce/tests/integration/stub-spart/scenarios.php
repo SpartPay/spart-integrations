@@ -39,6 +39,8 @@ function stub_dispatch_intent_create( array $body ): void {
 			stub_send_json( 200, stub_success_envelope( 'stubabc', 'http://stub-spart:8080/checkout/stubabc' ) );
 		case 'error_400':
 			stub_send_json( 400, stub_failure_envelope( 'validation.failed', 'Validation failed', array( 'lineItems is required' ) ) );
+		case 'session_conflict':
+			stub_send_json( 400, stub_failure_envelope( 'intent.session_conflict', 'SessionId has already been used with different details.' ) );
 		case 'error_401':
 			stub_send_json( 401, stub_failure_envelope( 'auth.unauthorized', 'Invalid API key' ) );
 		case 'error_500':

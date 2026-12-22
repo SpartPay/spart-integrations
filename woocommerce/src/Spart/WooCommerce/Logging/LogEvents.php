@@ -39,7 +39,9 @@ final class LogEvents {
 	/**
 	 * Defense-in-depth event (NOT in spec §3.8) — emitted when the
 	 * disposer is invoked against an order whose status has already
-	 * moved off `pending` (e.g. an out-of-band parallel admin action).
+	 * moved off `pending` (e.g. an out-of-band parallel admin action), or
+	 * one the group may still pay for (`reason=has_intent` or
+	 * `reason=intent_may_exist`).
 	 * Tells support the disposer ran but bailed without touching the
 	 * order, so they don't suspect data loss.
 	 */

@@ -55,6 +55,7 @@ State (active scenario, recorded requests) lives in `/tmp/stub-spart-state.json`
 | `happy`     | 201    | Success envelope (default)                                                 |
 | `replay`    | 200    | Success envelope — simulates idempotent replay                             |
 | `error_400` | 400    | Validation failure envelope                                                |
+| `session_conflict` | 400 | Session ID reused with different details                             |
 | `error_401` | 401    | Auth failure envelope                                                      |
 | `error_500` | 500    | Server failure envelope                                                    |
 | `timeout`   | —      | Sleeps 35s then returns success — forces the 30s WpHttpClient timeout      |

@@ -32,6 +32,9 @@ final class IntentRequestBuilderTest extends TestCase {
 			// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter -- $permalink kept to match WC signature.
 			static fn ( $endpoint, $value = '', $permalink = '' ) => 'https://shop.example/checkout/order-received/' . (string) $value . '/'
 		);
+		Monkey\Functions\when( 'add_query_arg' )->alias(
+			static fn ( string $key, string $value, string $url ): string => $url . ( str_contains( $url, '?' ) ? '&' : '?' ) . $key . '=' . $value
+		);
 		Monkey\Functions\when( 'wp_get_attachment_image_url' )->alias(
 			static function ( $attachment_id, $size = 'thumbnail' ) {
 				self::assertSame( self::PRODUCT_IMAGE_SIZE, $size );
@@ -92,7 +95,7 @@ final class IntentRequestBuilderTest extends TestCase {
 		$this->assertSame( 'Jane', $req->sparter->firstName );
 		$this->assertSame( 'spart-wc-a1b2c3d4-42', $req->sessionId );
 		$this->assertSame( 'PT15M', $req->options->maxDuration->format( 'PT%iM' ) );
-		$this->assertSame( 'https://shop.example/checkout/order-received/42/', $req->options->returnUri );
+		$this->assertSame( 'https://shop.example/checkout/order-received/42/?key=wc_order_key42', $req->options->returnUri );
 		$this->assertSame( 'https://shop.example/checkout/', $req->options->cancelUri );
 	}
 
@@ -233,6 +236,14 @@ final class IntentRequestBuilderTest extends TestCase {
 			'Builder must pass wc_get_checkout_url() as the permalink fallback so the endpoint resolves to an absolute URL.'
 		);
 		$this->assertStringStartsWith( 'https://', (string) $req->options->returnUri );
+	}
+
+	public function test_return_uri_carries_the_order_key_when_the_checkout_page_is_missing(): void {
+		Monkey\Functions\when( 'wc_get_checkout_url' )->justReturn( '' );
+
+		$req = ( new IntentRequestBuilder( 10080 ) )->build( $this->intent_expiration_order(), new SessionIdComposer( 'a1b2c3d4' ) );
+
+		$this->assertSame( 'https://shop.example/?order-received=42&key=wc_order_key42', $req->options->returnUri );
 	}
 
 	public function test_sends_determine_locale_as_desired_language(): void {
