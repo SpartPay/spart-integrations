@@ -9,8 +9,6 @@
  *    -> released (a previously-authorized hold voided, never captured);
  *  - the admin meta box renders the merchant-friendly collapsed labels
  *    Pending -> Paid -> Canceled accordingly;
- *  - the gross and fee, which order.created carries without fees, are set from
- *    the amount in payment.authorized;
  *  - the payee name and email seeded by order.created persist in the stored
  *    snapshot and render in the meta box at every step (the patch-only
  *    authorized/released deliveries never clear them).

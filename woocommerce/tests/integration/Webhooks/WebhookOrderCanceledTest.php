@@ -88,9 +88,6 @@ final class WebhookOrderCanceledTest extends WC_Spart_IntegrationTestCase {
 		$this->assertSame( 9, (int) $reloaded_product->get_stock_quantity() );
 	}
 
-	/**
-	 * @return array<string, array{0:string, 1:string}>
-	 */
 	public static function closing_events(): array {
 		return array(
 			'order.canceled' => array( 'order.canceled', 'canceled' ),

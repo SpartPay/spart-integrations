@@ -50,9 +50,6 @@ class OrderSync {
 	 */
 	public const META_ORDER_SHORT_ID = '_spart_order_short_id';
 
-	/**
-	 * Fee key Spart uses for the fee a payee pays on top of the net amount.
-	 */
 	public const PAYEE_FEE_KEY = 'SPART_PAYEE_FEE';
 
 	/**
@@ -119,8 +116,6 @@ class OrderSync {
 	 *     recency watermark is needed.
 	 *  3. The payee name and email are stored as received from the Spart
 	 *     server, which owns any redaction policy.
-	 *  4. A late `order.created` never replaces the total and fees of a part
-	 *     that is already authorized: they come from what the payee paid.
 	 *
 	 * Concurrency: this is a read-modify-write on order meta and therefore
 	 * last-writer-wins, the same as before. Any transient lost update self-heals
@@ -327,7 +322,7 @@ class OrderSync {
 
 	/**
 	 * Patch a single stored part's lifecycle timestamp by id and re-derive its
-	 * status, plus its total and fee when the amount paid is given. Matches purely by payment-part id — the event's payee is not read
+	 * status. Matches purely by payment-part id — the event's payee is not read
 	 * here; identity is carried by the full order.* snapshot. No-op (debug log)
 	 * when no snapshot exists yet or the id is unknown: a patch lacks the
 	 * payee-charge/split data needed to synthesise a renderable row, and the
@@ -338,7 +333,7 @@ class OrderSync {
 	 * @param string            $part_id  The payment-part id to patch.
 	 * @param string            $ts_field One of 'authorizedAt' | 'releasedAt'.
 	 * @param string            $ts_value The ISO 8601 timestamp from the event.
-	 * @param WebhookMoney|null $paid     The amount the payee paid, when the event carries it.
+	 * @param WebhookMoney|null $paid     The amount paid; sets the part's total and fee.
 	 */
 	private function patch_part_timestamp( \WC_Order $order, Event $event, string $part_id, string $ts_field, string $ts_value, ?WebhookMoney $paid = null ): void {
 		$map = $this->read_parts_map( $order );
@@ -370,8 +365,7 @@ class OrderSync {
 	}
 
 	/**
-	 * Set a part's total to what the payee paid, and its fee to what that adds
-	 * to the net amount. A part whose net is in another currency is unchanged.
+	 * Set a part's total and fee from the amount paid, if currencies match.
 	 *
 	 * @param array<string, mixed> $part The stored part.
 	 * @param WebhookMoney         $paid The amount the payee paid.
@@ -467,8 +461,7 @@ class OrderSync {
 	}
 
 	/**
-	 * Add a note to the order when a payment part is authorized, and record the
-	 * amount paid on the payee's row.
+	 * Note a payment authorization and record the amount paid.
 	 *
 	 * @param \WC_Order $order The resolved WC order.
 	 * @param Event     $event The verified SDK event (data: PaymentEnvelopeData).
@@ -536,10 +529,7 @@ class OrderSync {
 	}
 
 	/**
-	 * Close an order that Spart ended without a full payment, and restore its stock.
-	 *
-	 * Only an order still using the Spart gateway is touched, and only while it is
-	 * pending or already in the closing status, so a retry can finish the stock.
+	 * Close an unpaid Spart order and restore its stock.
 	 *
 	 * @param \WC_Order $order  The resolved WC order.
 	 * @param Event     $event  The verified SDK event.

@@ -1,8 +1,5 @@
 <?php
 /**
- * Integration test: a rejected Spart checkout destroys the pending order,
- * and an order the group may still pay for survives.
- *
  * @package Spart\WooCommerce\Tests\Integration
  */
 
@@ -75,9 +72,6 @@ final class OrderDisposalOnFailureTest extends WC_Spart_IntegrationTestCase {
 		$this->assertSame( 'pending', $fetched->get_status() );
 	}
 
-	/**
-	 * @return array<string, array{0:string}>
-	 */
 	public static function retry_failure_scenarios(): array {
 		return array(
 			'session conflict'   => array( 'session_conflict' ),

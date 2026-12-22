@@ -658,7 +658,7 @@ class WC_Gateway_Spart extends \WC_Payment_Gateway {
 	/**
 	 * Stop WooCommerce from reusing this order for the shopper's next attempt.
 	 *
-	 * @param \WC_Order $order The order Spart already holds other details for.
+	 * @param \WC_Order $order The order to detach.
 	 */
 	private static function detach_from_shopper_session( \WC_Order $order ): void {
 		$session = function_exists( 'WC' ) ? \WC()->session : null;

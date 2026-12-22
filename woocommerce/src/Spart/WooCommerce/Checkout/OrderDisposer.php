@@ -21,11 +21,6 @@ use Spart\WooCommerce\Webhooks\OrderSync;
  * then force-deletes the order so the merchant does not see an orphan
  * "pending payment" row.
  *
- * Only orders nobody can pay for are deleted: the order must have no Spart
- * intent, and the failure must be one where Spart certainly created none
- * (see REJECTED_FAILURE_CODES). A timeout or a server error proves nothing,
- * so those orders stay pending and a retry reuses the same intent.
- *
  * Sequence (per spec §3.4, delete-first):
  *   1. do_action( HOOK_DISPOSING, $order, $result, $correlation_id )
  *      — escape hatch for extensions that need to react before deletion.
@@ -118,7 +113,7 @@ final class OrderDisposer implements OrderDisposerInterface {
 	 *
 	 * Stock restoration and order deletion are NOT gated by this allowlist:
 	 * stock-hold is a temporary inventory concern with no monetary abuse
-	 * vector (the shopper cannot take possession of the items).
+	 * vector.
 	 */
 	private const SHOPPER_CONTROLLABLE_FAILURE_CODES = array(
 		FailureCode::FREE_ORDER,
@@ -127,10 +122,6 @@ final class OrderDisposer implements OrderDisposerInterface {
 		FailureCode::MALFORMED,
 	);
 
-	/**
-	 * Failures that prove Spart created no intent for the attempt. Any code
-	 * missing here keeps the order.
-	 */
 	private const REJECTED_FAILURE_CODES = array(
 		...self::SHOPPER_CONTROLLABLE_FAILURE_CODES,
 		FailureCode::AUTH_FAILED,
@@ -162,8 +153,7 @@ final class OrderDisposer implements OrderDisposerInterface {
 	) {}
 
 	/**
-	 * Reverse side effects of order creation and delete the order, unless the
-	 * group may still be able to pay for it.
+	 * Delete the order and reverse its side effects, unless it may still be paid.
 	 *
 	 * @param \WC_Order      $order          The pending order to dispose of.
 	 * @param CheckoutResult $result         The failure result that triggered disposal.

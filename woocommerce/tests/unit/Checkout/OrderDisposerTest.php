@@ -513,7 +513,6 @@ final class OrderDisposerTest extends TestCase {
 		$this->assertCount( 1, $logger->calls_for_event( LogEvents::DISPOSAL_FAILED ) );
 	}
 
-	/** @return iterable<string, array{0: string}> */
 	public static function rejected_failure_codes(): iterable {
 		yield from self::shopper_controllable_failure_codes();
 		yield 'auth_failed' => array( FailureCode::AUTH_FAILED );

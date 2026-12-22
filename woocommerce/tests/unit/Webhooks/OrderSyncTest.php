@@ -299,7 +299,6 @@ final class OrderSyncTest extends TestCase {
 		);
 	}
 
-	/** @return iterable<string, array{0: string, 1: string, 2: string, 3: string}> */
 	public static function closing_events_on_orders_spart_no_longer_owns(): iterable {
 		foreach ( array( 'order.canceled', 'order.expired', 'intent.expired' ) as $event_type ) {
 			$log_message = 'webhook.' . $event_type . '.ignored';
@@ -801,9 +800,6 @@ final class OrderSyncTest extends TestCase {
 
 	/**
 	 * @dataProvider charges_before_authorization
-	 *
-	 * @param array<string, float> $fees
-	 * @param array<string, float> $expected_fees
 	 */
 	public function test_payment_authorized_sets_the_amount_paid_and_the_fee( float $net, float $total, array $fees, float $authorized, array $expected_fees ): void {
 		$stored = $this->stored_part( $net, $total, $fees );
@@ -820,9 +816,6 @@ final class OrderSyncTest extends TestCase {
 		$this->assertEquals( $stored['net'], $parts['A']['net'] );
 	}
 
-	/**
-	 * @return array<string, array{0:float, 1:float, 2:array<string, float>, 3:float, 4:array<string, float>}>
-	 */
 	public static function charges_before_authorization(): array {
 		return array(
 			'fee known at creation'     => array( 195.0, 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ), 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) ),
@@ -873,10 +866,6 @@ final class OrderSyncTest extends TestCase {
 		$this->assertEquals( array( 'platform' => 5.0 ), $parts['A']['fees'] );
 	}
 
-	/**
-	 * @param array<string, float> $fees
-	 * @return array<string, mixed>
-	 */
 	private function stored_part( float $net, float $total, array $fees ): array {
 		return array(
 			'id'           => 'A',
@@ -901,12 +890,6 @@ final class OrderSyncTest extends TestCase {
 		);
 	}
 
-	/**
-	 * Apply an event to an order whose snapshot holds one part.
-	 *
-	 * @param array<string, mixed> $part
-	 * @return array<string, array<string, mixed>>
-	 */
 	private function apply_to_snapshot( array $part, Event $event ): array {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- test fixture
 		$prior    = json_encode(
@@ -1223,7 +1206,6 @@ final class OrderSyncTest extends TestCase {
 		);
 	}
 
-	/** @param array<string, float> $fees */
 	private function payment_part( string $id, string $status, bool $is_sparter, string $name = 'Beppe Brescia', ?string $authorized_at = '2026-06-09T00:15:16Z', ?string $captured_at = '2026-06-09T00:15:18Z', ?string $released_at = null, string $email = 'obiuan+spartwp@gmail.com', array $fees = array( 'platform' => 5.00 ) ): WebhookPaymentPart {
 		$redacted = new WebhookContact( fullName: $name, email: $email );
 		$charge   = new WebhookCharge(
