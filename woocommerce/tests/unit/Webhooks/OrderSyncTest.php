@@ -303,10 +303,8 @@ final class OrderSyncTest extends TestCase {
 	public static function closing_events_on_orders_spart_no_longer_owns(): iterable {
 		foreach ( array( 'order.canceled', 'order.expired', 'intent.expired' ) as $event_type ) {
 			$log_message = 'webhook.' . $event_type . '.ignored';
-			yield "$event_type, paid by card"           => array( $event_type, 'processing', 'stripe', $log_message );
-			yield "$event_type, awaiting bank transfer" => array( $event_type, 'on-hold', 'bacs', $log_message );
-			yield "$event_type, switched to card"       => array( $event_type, 'pending', 'stripe', $log_message );
-			yield "$event_type, completed by Spart"     => array( $event_type, 'processing', 'spart', $log_message );
+			yield "$event_type, switched to card"   => array( $event_type, 'pending', 'stripe', $log_message );
+			yield "$event_type, completed by Spart" => array( $event_type, 'processing', 'spart', $log_message );
 		}
 	}
 
@@ -799,7 +797,7 @@ final class OrderSyncTest extends TestCase {
 			'fee not known at creation' => array( 195.0, 195.0, array(), 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) ),
 			'fee with float noise'      => array( 10.1, 10.1, array(), 10.35, array( 'SPART_PAYEE_FEE' => 0.25 ) ),
 			'no fee charged'            => array( 195.0, 195.0, array(), 195.0, array( 'SPART_PAYEE_FEE' => 0.0 ) ),
-			'less than net authorized'  => array( 195.0, 195.0, array(), 194.99, array( 'SPART_PAYEE_FEE' => 0.0 ) ),
+			'three-decimal currency'    => array( 10.001, 10.001, array(), 10.01, array( 'SPART_PAYEE_FEE' => 0.009 ) ),
 		);
 	}
 

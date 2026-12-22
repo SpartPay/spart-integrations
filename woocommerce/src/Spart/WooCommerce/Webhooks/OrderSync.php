@@ -388,7 +388,7 @@ class OrderSync {
 			'currency' => $paid->currency,
 		);
 		$part['fees']  = array(
-			self::PAYEE_FEE_KEY => max( 0.0, round( $paid->amount - (float) $net['amount'], 2 ) ),
+			self::PAYEE_FEE_KEY => round( $paid->amount - (float) $net['amount'], 3 ),
 		);
 		return $part;
 	}
