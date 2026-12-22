@@ -213,6 +213,7 @@ final class OrderDisposer implements OrderDisposerInterface {
 			return;
 		}
 
+		$order->read_meta_data( true );
 		$has_intent = '' !== (string) $order->get_meta( CheckoutSession::META_INTENT_SHORT_ID );
 		if ( $has_intent || ! in_array( $failure_code, self::REJECTED_FAILURE_CODES, true ) ) {
 			$this->logger->info(

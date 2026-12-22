@@ -191,6 +191,8 @@ if ( ! class_exists( 'WC_Order' ) ) {
             $this->meta[ $key ] = $value;
         }
 
+        public function read_meta_data( bool $force_read = false ): void {}
+
         public function save(): int { return $this->get_id(); }
     }
 }

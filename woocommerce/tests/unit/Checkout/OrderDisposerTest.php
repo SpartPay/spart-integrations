@@ -479,6 +479,15 @@ final class OrderDisposerTest extends TestCase {
 		$this->assertSame( 'has_intent', $skipped[0]['context']['reason'] );
 	}
 
+	public function test_dispose_keeps_an_order_that_got_an_intent_from_a_parallel_request(): void {
+		$order                                 = $this->order_spy( 62 );
+		$order->meta_stored_by_another_request = array( CheckoutSession::META_INTENT_SHORT_ID => 'abc' );
+
+		$this->disposer( new RecordingSpartLogger() )->dispose( $order, CheckoutResult::failure( 'msg.', 'log.', FailureCode::VALIDATION ), 'corr-parallel' );
+
+		$this->assertSame( array(), $this->function_calls );
+	}
+
 	/** @return iterable<string, array{0: string}> */
 	public static function rejected_failure_codes(): iterable {
 		yield from self::shopper_controllable_failure_codes();
@@ -772,6 +781,8 @@ final class OrderDisposerTest extends TestCase {
 		$order     = new class( $delete_returns, $calls_ref ) extends \WC_Order {
 			public bool $delete_called = false;
 			public bool $delete_force  = false;
+			/** @var array<string, string> */
+			public array $meta_stored_by_another_request = array();
 			/**
 			 * @param list<array{name:string, args:array<int, mixed>}> $calls_ref
 			 */
@@ -791,6 +802,11 @@ final class OrderDisposerTest extends TestCase {
 					'args' => array( $key, $value ),
 				);
 				parent::update_meta_data( $key, $value );
+			}
+			public function read_meta_data( bool $force_read = false ): void {
+				foreach ( $force_read ? $this->meta_stored_by_another_request : array() as $key => $value ) {
+					parent::update_meta_data( $key, $value );
+				}
 			}
 			public function save(): int {
 				$this->calls_ref[] = array(
