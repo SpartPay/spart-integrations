@@ -814,7 +814,7 @@ final class OrderSyncTest extends TestCase {
 		$stored                 = $this->stored_part( 195.0, 200.0, array( 'SPART_PAYEE_FEE' => 5.0 ) );
 		$stored['authorizedAt'] = '2026-06-09T00:20:00Z';
 
-		$parts = $this->apply_to_snapshot( $stored, $this->order_event_with_parts( EventType::OrderCreated, 'ORD-LATE', array( $this->payment_part_without_fees( 'A' ) ) ) );
+		$parts = $this->apply_to_snapshot( $stored, $this->order_event_with_parts( EventType::OrderCreated, 'ORD-LATE', array( $this->payment_part( 'A', 'none', true, authorized_at: null, captured_at: null, fees: array() ) ) ) );
 
 		$this->assertEquals( $stored['total'], $parts['A']['total'] );
 		$this->assertEquals( $stored['fees'], $parts['A']['fees'] );
@@ -1180,12 +1180,13 @@ final class OrderSyncTest extends TestCase {
 		);
 	}
 
-	private function payment_part( string $id, string $status, bool $is_sparter, string $name = 'Beppe Brescia', ?string $authorized_at = '2026-06-09T00:15:16Z', ?string $captured_at = '2026-06-09T00:15:18Z', ?string $released_at = null, string $email = 'obiuan+spartwp@gmail.com' ): WebhookPaymentPart {
+	/** @param array<string, float> $fees */
+	private function payment_part( string $id, string $status, bool $is_sparter, string $name = 'Beppe Brescia', ?string $authorized_at = '2026-06-09T00:15:16Z', ?string $captured_at = '2026-06-09T00:15:18Z', ?string $released_at = null, string $email = 'obiuan+spartwp@gmail.com', array $fees = array( 'platform' => 5.00 ) ): WebhookPaymentPart {
 		$redacted = new WebhookContact( fullName: $name, email: $email );
 		$charge   = new WebhookCharge(
 			net:   new WebhookMoney( currency: 'EUR', amount: 195.00 ),
-			total: new WebhookMoney( currency: 'EUR', amount: 200.00 ),
-			fees:  array( 'platform' => 5.00 ),
+			total: new WebhookMoney( currency: 'EUR', amount: 195.00 + array_sum( $fees ) ),
+			fees:  $fees,
 		);
 
 		return new WebhookPaymentPart(
@@ -1199,23 +1200,6 @@ final class OrderSyncTest extends TestCase {
 			authorizedAt: $authorized_at,
 			capturedAt:   $captured_at,
 			releasedAt:   $released_at,
-		);
-	}
-
-	private function payment_part_without_fees( string $id ): WebhookPaymentPart {
-		$net = new WebhookMoney( currency: 'EUR', amount: 195.00 );
-
-		return new WebhookPaymentPart(
-			id:           $id,
-			amount:       50.00,
-			amountType:   'Percent',
-			status:       'none',
-			isSparter:    true,
-			payee:        new WebhookContact( fullName: 'Beppe Brescia', email: 'obiuan+spartwp@gmail.com' ),
-			payeeCharge:  new WebhookCharge( net: $net, total: $net, fees: array() ),
-			authorizedAt: null,
-			capturedAt:   null,
-			releasedAt:   null,
 		);
 	}
 

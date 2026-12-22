@@ -62,9 +62,7 @@ final class CheckoutSessionTest extends TestCase {
 		Monkey\Functions\when( 'wc_get_endpoint_url' )->alias(
 			static fn ( $endpoint, $value ) => 'https://shop.example/order-received/' . $value . '/'
 		);
-		Monkey\Functions\when( 'add_query_arg' )->alias(
-			static fn ( string $key, string $value, string $url ): string => $url . ( str_contains( $url, '?' ) ? '&' : '?' ) . $key . '=' . $value
-		);
+		Monkey\Functions\when( 'add_query_arg' )->returnArg( 3 );
 		Monkey\Functions\when( 'wp_json_encode' )->alias(
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- We ARE the wp_json_encode stub.
 			static fn ( $data ) => json_encode( $data )
