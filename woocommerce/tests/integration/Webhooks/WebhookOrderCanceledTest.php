@@ -60,4 +60,41 @@ final class WebhookOrderCanceledTest extends WC_Spart_IntegrationTestCase {
 
 		$this->assert_dedupe_state( $response['delivery_id'], 'applied' );
 	}
+
+	/**
+	 * @dataProvider closing_events
+	 */
+	public function test_closing_event_leaves_an_order_paid_by_another_gateway( string $event_type, string $spart_status ): void {
+		$this->set_signing_secret( 'whsec_test' );
+		$fixture = $this->make_order_with_reduced_managed_stock( 10 );
+		$order   = $fixture['order'];
+		$order->set_payment_method( 'bacs' );
+		$order->payment_complete( 'bank-1' );
+
+		$response = $this->deliver_webhook(
+			$event_type,
+			$this->compose_session_id( $order->get_id() ),
+			$this->order_envelope_payload( $order, $spart_status )
+		);
+
+		$this->assertSame( 204, $response['status'], 'Body was: ' . $response['body'] );
+
+		$reloaded_order = wc_get_order( $order->get_id() );
+		$this->assertInstanceOf( \WC_Order::class, $reloaded_order );
+		$this->assertSame( 'processing', $reloaded_order->get_status() );
+
+		$reloaded_product = wc_get_product( $fixture['product']->get_id() );
+		$this->assertInstanceOf( \WC_Product::class, $reloaded_product );
+		$this->assertSame( 9, (int) $reloaded_product->get_stock_quantity() );
+	}
+
+	/**
+	 * @return array<string, array{0:string, 1:string}>
+	 */
+	public static function closing_events(): array {
+		return array(
+			'order.canceled' => array( 'order.canceled', 'canceled' ),
+			'order.expired'  => array( 'order.expired', 'expired' ),
+		);
+	}
 }

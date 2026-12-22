@@ -15,6 +15,7 @@ use Spart\Sdk\Webhooks\OrderEnvelopeData;
 use Spart\Sdk\Webhooks\PaymentEnvelopeData;
 use Spart\Sdk\Webhooks\PaymentPartReleasedEnvelopeData;
 use Spart\WooCommerce\Checkout\CheckoutSession;
+use Spart\WooCommerce\Gateway\WC_Gateway_Spart;
 use Spart\WooCommerce\Logging\SpartLoggerInterface;
 
 /**
@@ -88,9 +89,9 @@ class OrderSync {
 			EventType::PaymentAuthorized => $this->on_payment_authorized( $order, $event ),
 			EventType::PaymentPartReleased => $this->on_payment_part_released( $order, $event ),
 			EventType::OrderCompleted    => $this->on_order_completed( $order, $event ),
-			EventType::OrderCanceled     => $this->on_order_canceled( $order ),
-			EventType::OrderExpired      => $this->on_order_expired( $order ),
-			EventType::IntentExpired     => $this->on_intent_expired( $order, $event ),
+			EventType::OrderCanceled     => $this->close_unpaid_order( $order, $event, 'cancelled', __( 'Cancelled in Spart', 'spart-woocommerce' ) ),
+			EventType::OrderExpired      => $this->close_unpaid_order( $order, $event, 'failed', __( 'Spart intent expired', 'spart-woocommerce' ) ),
+			EventType::IntentExpired     => $this->close_unpaid_order( $order, $event, 'failed', __( 'Spart checkout expired before the shopper completed it', 'spart-woocommerce' ) ),
 			EventType::WebhookTest       => $this->on_unexpected_test_event( $order, $event ),
 			null                         => $this->on_unknown_event_type( $order, $event ),
 		};
@@ -490,48 +491,34 @@ class OrderSync {
 	}
 
 	/**
-	 * Transition the WC order to cancelled when Spart cancels it.
+	 * Close an order that Spart ended without a full payment, and restore its stock.
 	 *
-	 * @param \WC_Order $order The resolved WC order.
-	 */
-	private function on_order_canceled( \WC_Order $order ): void {
-		$order->update_status( 'cancelled', __( 'Cancelled in Spart', 'spart-woocommerce' ) );
-		$this->restore_managed_stock( $order );
-	}
-
-	/**
-	 * Transition the WC order to failed when the Spart intent expires.
+	 * Only a pending order still using the Spart gateway is touched: any other
+	 * order was already closed, or the shopper is paying for it another way.
 	 *
-	 * @param \WC_Order $order The resolved WC order.
+	 * @param \WC_Order $order  The resolved WC order.
+	 * @param Event     $event  The verified SDK event.
+	 * @param string    $status The WC status to move the order to.
+	 * @param string    $note   The order note explaining why.
 	 */
-	private function on_order_expired( \WC_Order $order ): void {
-		$order->update_status( 'failed', __( 'Spart intent expired', 'spart-woocommerce' ) );
-		$this->restore_managed_stock( $order );
-	}
-
-	/**
-	 * `intent.expired`: fail a pending order; other statuses are left alone, so replays are no-ops.
-	 *
-	 * @param \WC_Order $order The WC order.
-	 * @param Event     $event The webhook event.
-	 */
-	private function on_intent_expired( \WC_Order $order, Event $event ): void {
-		if ( ! $order->has_status( 'pending' ) ) {
+	private function close_unpaid_order( \WC_Order $order, Event $event, string $status, string $note ): void {
+		if ( ! $order->has_status( 'pending' ) || WC_Gateway_Spart::GATEWAY_ID !== $order->get_payment_method() ) {
 			$this->logger->info(
-				'webhook.intent.expired.ignored',
+				'webhook.' . $event->type . '.ignored',
 				$this->with_correlation(
 					$order,
 					array(
-						'wc_order_id' => $order->get_id(),
-						'event_id'    => $event->id,
-						'status'      => $order->get_status(),
+						'wc_order_id'    => $order->get_id(),
+						'event_id'       => $event->id,
+						'status'         => $order->get_status(),
+						'payment_method' => $order->get_payment_method(),
 					)
 				)
 			);
 			return;
 		}
 
-		$order->update_status( 'failed', __( 'Spart checkout expired before the shopper completed it', 'spart-woocommerce' ) );
+		$order->update_status( $status, $note );
 		$this->restore_managed_stock( $order );
 	}
 
